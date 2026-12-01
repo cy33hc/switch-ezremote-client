@@ -1,0 +1,54 @@
+# The devkitA64 toolchain the CI workflow builds with, plus Ninja for fast
+# incremental builds and ccache so compiled objects survive a wiped build
+# directory or branch switch. Used through build.sh, which mounts the repo
+# at /src and the cache at /ccache.
+FROM devkitpro/devkita64:latest
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ccache \
+ && rm -rf /var/lib/apt/lists/*
+
+# Build and install lexbor
+RUN git clone --depth 1 https://github.com/lexbor/lexbor.git /tmp/lexbor \
+ && /opt/devkitpro/portlibs/switch/bin/aarch64-none-elf-cmake \
+      -S /tmp/lexbor \
+      -B /tmp/lexbor/build \
+      -DCMAKE_INSTALL_PREFIX=/opt/devkitpro/portlibs/switch \
+      -DLEXBOR_BUILD_SHARED=OFF \
+      -DLEXBOR_BUILD_STATIC=ON \
+      -DLEXBOR_BUILD_TESTS=OFF \
+      -DLEXBOR_BUILD_EXAMPLES=OFF \
+      -DLEXBOR_BUILD_UTILS=OFF \
+ && cmake --build /tmp/lexbor/build -j$(nproc) \
+ && cmake --install /tmp/lexbor/build \
+ && rm -rf /tmp/lexbor
+
+# Build and install cy33hc's Switch fork of libsmb2
+RUN git clone --depth 1 https://github.com/cy33hc/libsmb2 /tmp/libsmb2 \
+ && make -C /tmp/libsmb2 -f Makefile.platform switch_install -j$(nproc) \
+ && rm -rf /tmp/libsmb2
+
+# Build and install cy33hc's fork of httpclient-cpp
+RUN git clone --depth 1 -b ps3 https://github.com/cy33hc/httpclient-cpp /tmp/httpclient-cpp \
+ && /opt/devkitpro/portlibs/switch/bin/aarch64-none-elf-cmake \
+      -S /tmp/httpclient-cpp \
+      -B /tmp/httpclient-cpp/build \
+      -DCMAKE_INSTALL_PREFIX=/opt/devkitpro/portlibs/switch \
+      -DSKIP_TESTS_BUILD=ON \
+ && cmake --build /tmp/httpclient-cpp/build -j$(nproc) \
+ && cmake --install /tmp/httpclient-cpp/build \
+ && mkdir -p /opt/devkitpro/portlibs/switch/include/httpclient \
+ && cp /tmp/httpclient-cpp/HTTP/*.h /opt/devkitpro/portlibs/switch/include/httpclient/ \
+ && rm -rf /tmp/httpclient-cpp
+ 
+
+# Read by CMake when it first configures a build directory
+ENV CMAKE_GENERATOR=Ninja \
+    CMAKE_C_COMPILER_LAUNCHER=ccache \
+    CMAKE_CXX_COMPILER_LAUNCHER=ccache \
+    CCACHE_DIR=/ccache \
+    CCACHE_MAXSIZE=5G \
+    CCACHE_BASEDIR=/src \
+    CCACHE_COMPILERCHECK=content \
+    HOME=/tmp
+

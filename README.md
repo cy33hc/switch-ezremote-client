@@ -135,3 +135,26 @@ Czech
 Vietnamese
 ```
 or any other language that you have a traslation for.
+
+## Building from source
+
+### Using Docker
+
+To avoid installing and manage devkitPro and the projects dependencies on your machine, the nro can be built in a docker container:
+
+```sh
+docker/build.sh [--clean] [--update-submodules] [--send]
+```
+
+The first run builds the docker image, which holds the devkitA64 toolchain, plus ninja and ccache.
+This means the first build takes longer but after that only what you changed is compiled.
+
+The output will be found in `build/ezremote-client.nro`. Add `--send` to send it straight to the console over `nxlink` (enable it in the Network options) and follow its log.
+
+### Using Github Workflow
+
+You will need to fork the project so you own the repo then enable Workflow write permissions to allow it to publish builds.
+
+To do this open the repo's settings tab and navigate to "Actions" and then the "General" subsection. Then simply set "Workflow permissions" to "Read and write permissions"
+
+After that from the repo's "Actions" tab you can select the "Build" workflow from the left and start it by hitting the "Run workflow" button where it will ask which branch to build from, as well as a name and description for the release.
