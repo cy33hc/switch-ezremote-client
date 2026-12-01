@@ -1,0 +1,79 @@
+name: Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_name:
+        description: 'Name of the release (e.g., v1.2.0)'
+        required: true
+        type: string
+      release_description:
+        description: 'Description / release notes'
+        required: false
+        default: ''
+        type: string
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64
+
+    steps:
+    - name: Checkout project
+      uses: actions/checkout@v4
+      with:
+        submodules: recursive
+
+    - name: Build and install dependencies
+      run: |
+        git clone --depth 1 https://github.com/lexbor/lexbor.git /tmp/lexbor
+        /opt/devkitpro/portlibs/switch/bin/aarch64-none-elf-cmake \
+          -S /tmp/lexbor \
+          -B /tmp/lexbor/build \
+          -DCMAKE_INSTALL_PREFIX=/opt/devkitpro/portlibs/switch \
+          -DLEXBOR_BUILD_SHARED=OFF \
+          -DLEXBOR_BUILD_STATIC=ON \
+          -DLEXBOR_BUILD_TESTS=OFF \
+          -DLEXBOR_BUILD_EXAMPLES=OFF \
+          -DLEXBOR_BUILD_UTILS=OFF
+        cmake --build /tmp/lexbor/build -j$(nproc)
+        cmake --install /tmp/lexbor/build
+        rm -rf /tmp/lexbor
+
+        git clone --depth 1 https://github.com/cy33hc/libsmb2 /tmp/libsmb2
+        make -C /tmp/libsmb2 -f Makefile.platform switch_install -j$(nproc)
+        rm -rf /tmp/libsmb2
+
+        git clone --depth 1 -b ps3 https://github.com/cy33hc/httpclient-cpp /tmp/httpclient-cpp
+        /opt/devkitpro/portlibs/switch/bin/aarch64-none-elf-cmake \
+          -S /tmp/httpclient-cpp \
+          -B /tmp/httpclient-cpp/build \
+          -DCMAKE_INSTALL_PREFIX=/opt/devkitpro/portlibs/switch \
+          -DSKIP_TESTS_BUILD=ON
+        cmake --build /tmp/httpclient-cpp/build -j$(nproc)
+        cmake --install /tmp/httpclient-cpp/build
+        mkdir -p /opt/devkitpro/portlibs/switch/include/httpclient
+        cp /tmp/httpclient-cpp/HTTP/*.h /opt/devkitpro/portlibs/switch/include/httpclient/
+        rm -rf /tmp/httpclient-cpp
+
+    - name: Build project
+      run: |
+        git config --global --add safe.directory '*'
+        git submodule update --init --remote
+        mkdir -p build
+        cd build
+        cmake ..
+        make -j$(nproc)
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        path: build/ezremote-client.nro
+
+    - name: Create Release
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: ${{ github.event.inputs.release_name }}
+        name: ${{ github.event.inputs.release_name }}
+        body: ${{ github.event.inputs.release_description }}
+        files: build/ezremote-client.nro
