@@ -214,6 +214,7 @@ static u64 ImGui_ImplSwitch_UpdateGamepads(void)
 
     padUpdate(&bd->pad);
     HidAnalogStickState l_stick = padGetStickPos(&bd->pad, 0);
+    HidAnalogStickState r_stick = padGetStickPos(&bd->pad, 1);
 
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
 
@@ -238,15 +239,15 @@ static u64 ImGui_ImplSwitch_UpdateGamepads(void)
         io.AddMouseButtonEvent(0, true);
     }
 
-    // Simulate analog left stick as d-pad
+    // Simulate analog left & right stick as d-pad
     uint32_t down = 0;
-    if (l_stick.x < -ANALOG_THRESHOLD)
+    if (l_stick.x < -ANALOG_THRESHOLD || r_stick.x < -ANALOG_THRESHOLD)
         down |= BUTTON_LEFT;
-    else if (l_stick.x > ANALOG_THRESHOLD)
+    else if (l_stick.x > ANALOG_THRESHOLD || r_stick.x > ANALOG_THRESHOLD)
         down |= BUTTON_RIGHT;
-    else if (l_stick.y > ANALOG_THRESHOLD)
+    else if (l_stick.y > ANALOG_THRESHOLD || r_stick.y > ANALOG_THRESHOLD)
         down |= BUTTON_UP;
-    else if (l_stick.y < -ANALOG_THRESHOLD)
+    else if (l_stick.y < -ANALOG_THRESHOLD || r_stick.y < -ANALOG_THRESHOLD)
         down |= BUTTON_DOWN;
 
     uint32_t pressed = down & ~previous_down;
@@ -306,10 +307,13 @@ static u64 ImGui_ImplSwitch_UpdateGamepads(void)
     MAP_BUTTON(ImGuiKey_GamepadR1, HidNpadButton_R);
     MAP_BUTTON(ImGuiKey_GamepadL2, HidNpadButton_ZL);
     MAP_BUTTON(ImGuiKey_GamepadR3, HidNpadButton_ZR);
-    MAP_BUTTON(ImGuiKey_GamepadLStickLeft, HidNpadButton_StickRLeft);
-    MAP_BUTTON(ImGuiKey_GamepadLStickRight, HidNpadButton_StickRRight);
-    MAP_BUTTON(ImGuiKey_GamepadLStickUp, HidNpadButton_StickRUp);
-    MAP_BUTTON(ImGuiKey_GamepadLStickDown, HidNpadButton_StickRDown);
+
+    //Disabled to matching the Switch's default of allowing both sticks to work for menu navigate.
+    //This is an accessibility feature that allows one hand navigation 
+    //MAP_BUTTON(ImGuiKey_GamepadLStickLeft, HidNpadButton_StickRLeft);   //Unused in ezRemote Client
+    //MAP_BUTTON(ImGuiKey_GamepadLStickRight, HidNpadButton_StickRRight); //Unused in ezRemote Client
+    //MAP_BUTTON(ImGuiKey_GamepadLStickUp, HidNpadButton_StickRUp);       //Unused in ezRemote Client
+    //MAP_BUTTON(ImGuiKey_GamepadLStickDown, HidNpadButton_StickRDown);   //Unused in ezRemote Client
 #undef MAP_BUTTON
 #undef MAP_ANALOG
 
