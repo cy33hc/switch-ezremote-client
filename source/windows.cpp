@@ -12,6 +12,7 @@
 #include "ime_dialog.h"
 #include "IconsFontAwesome6.h"
 #include "textures.h"
+#include "imgui_internal.h"
 
 extern "C"
 {
@@ -64,6 +65,7 @@ bool stop_activity = false;
 bool file_transfering = false;
 bool set_focus_to_local = false;
 bool set_focus_to_remote = false;
+bool set_focus_to_connect = false;
 char extract_zip_folder[256];
 char zip_file_path[384];
 bool show_settings = false;
@@ -154,7 +156,14 @@ namespace Windows
 
         if ((pad_prev & HidNpadButton_R) && !(pad & HidNpadButton_R) && !paused)
         {
-            set_focus_to_remote = true;
+            if(remoteclient != nullptr && remoteclient->IsConnected())
+            {
+                set_focus_to_remote = true;
+            }
+            else
+            {
+                set_focus_to_connect = true;
+            }
         }
 
         if ((pad_prev & HidNpadButton_L) && !(pad & HidNpadButton_L) && !paused)
@@ -260,14 +269,17 @@ namespace Windows
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 4);
         bool is_connected = remoteclient != nullptr && remoteclient->IsConnected();
 
-        if (ImGui::IsWindowAppearing())
-        {
-            ImGui::SetItemDefaultFocus();
-        }
         sprintf(id, "%s###connectbutton", is_connected ? lang_strings[STR_DISCONNECT] : lang_strings[STR_CONNECT]);
         if (ImGui::Button(id, ImVec2(140, 0)))
         {
             selected_action = is_connected ? ACTION_DISCONNECT : ACTION_CONNECT;
+        }
+        if (ImGui::IsWindowAppearing() || set_focus_to_connect)
+        {
+            ImGui::SetWindowFocus(); 
+            SetNavFocusHere();
+            GImGui->NavDisableHighlight = false;
+            set_focus_to_connect = false;
         }
         if (ImGui::IsItemHovered())
         {
