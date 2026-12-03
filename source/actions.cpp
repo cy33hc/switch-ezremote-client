@@ -40,7 +40,7 @@ namespace Actions
             for (std::vector<DirEntry>::iterator it = temp_files.begin(); it != temp_files.end();)
             {
                 std::string lower_name = Util::ToLower(it->name);
-                if (lower_name.find(lower_filter) != std::string::npos || strcmp(it->name, "..") == 0)
+                if (lower_name.find(lower_filter) != std::string::npos || it->name == "..")
                 {
                     local_files.push_back(*it);
                 }
@@ -75,7 +75,7 @@ namespace Actions
             for (std::vector<DirEntry>::iterator it = temp_files.begin(); it != temp_files.end();)
             {
                 std::string lower_name = Util::ToLower(it->name);
-                if (lower_name.find(lower_filter) != std::string::npos || strcmp(it->name, "..") == 0)
+                if (lower_name.find(lower_filter) != std::string::npos || it->name == "..")
                 {
                     remote_files.push_back(*it);
                 }
@@ -96,9 +96,9 @@ namespace Actions
         if (!entry.isDir)
             return;
 
-        if (strcmp(entry.name, "..") == 0)
+        if (entry.name == "..")
         {
-            std::string temp_path = std::string(entry.directory);
+            std::string temp_path = entry.directory;
             if (temp_path.size() > 1)
             {
                 if (temp_path.find_last_of("/") == 0)
@@ -114,12 +114,12 @@ namespace Actions
         }
         else
         {
-            sprintf(local_directory, "%s", entry.path);
+            sprintf(local_directory, "%s", entry.path.c_str());
         }
         RefreshLocalFiles(false);
-        if (strcmp(entry.name, "..") != 0)
+        if (entry.name != "..")
         {
-            sprintf(local_file_to_select, "%s", local_files[0].name);
+            sprintf(local_file_to_select, "%s", local_files[0].name.c_str());
         }
         selected_action = ACTION_NONE;
     }
@@ -136,9 +136,9 @@ namespace Actions
             return;
         }
 
-        if (strcmp(entry.name, "..") == 0)
+        if (entry.name == "..")
         {
-            std::string temp_path = std::string(entry.directory);
+            std::string temp_path = entry.directory;
             if (temp_path.size() > 1)
             {
                 if (temp_path.find_last_of("/") == 0)
@@ -154,12 +154,12 @@ namespace Actions
         }
         else
         {
-            sprintf(remote_directory, "%s", entry.path);
+            sprintf(remote_directory, "%s", entry.path.c_str());
         }
         RefreshRemoteFiles(false);
-        if (strcmp(entry.name, "..") != 0)
+        if (entry.name != "..")
         {
-            sprintf(remote_file_to_select, "%s", remote_files[0].name);
+            sprintf(remote_file_to_select, "%s", remote_files[0].name.c_str());
         }
         if (selected_action != ACTION_APPLY_REMOTE_NATIVE_FILTER)
             selected_action = ACTION_NONE;
@@ -172,7 +172,7 @@ namespace Actions
         int new_count = local_files.size();
         if (prev_count != new_count)
         {
-            sprintf(local_file_to_select, "%s", local_files[0].name);
+            sprintf(local_file_to_select, "%s", local_files[0].name.c_str());
         }
         selected_action = ACTION_NONE;
     }
@@ -186,7 +186,7 @@ namespace Actions
             int new_count = remote_files.size();
             if (prev_count != new_count)
             {
-                sprintf(remote_file_to_select, "%s", remote_files[0].name);
+                sprintf(remote_file_to_select, "%s", remote_files[0].name.c_str());
             }
         }
         if (selected_action != ACTION_APPLY_REMOTE_NATIVE_FILTER)
@@ -221,7 +221,7 @@ namespace Actions
         }
     }
 
-    void RenameLocalFolder(char *old_path, char *new_path)
+    void RenameLocalFolder(const char *old_path, const char *new_path)
     {
         snprintf(status_message, 1023, "%s", "");
         std::string new_name = std::string(new_path);
@@ -232,7 +232,7 @@ namespace Actions
         sprintf(local_file_to_select, "%s", new_name.c_str());
     }
 
-    void RenameRemoteFolder(char *old_path, char *new_path)
+    void RenameRemoteFolder(const char *old_path, const char *new_path)
     {
         snprintf(status_message, 1023, "%s", "");
         std::string new_name = std::string(new_path);
@@ -297,7 +297,7 @@ namespace Actions
                     remoteclient->Rmdir(it->path, true);
                 else
                 {
-                    sprintf(activity_message, "%s %s", lang_strings[STR_DELETING], it->path);
+                    sprintf(activity_message, "%s %s", lang_strings[STR_DELETING], it->path.c_str());
                     if (!remoteclient->Delete(it->path))
                     {
                         snprintf(status_message, 1023, "%s - %s", lang_strings[STR_FAILED], remoteclient->LastResponse());
@@ -390,13 +390,13 @@ namespace Actions
                 if (stop_activity)
                     return 1;
 
-                int path_length = strlen(dest) + strlen(entries[i].name) + 2;
+                int path_length = strlen(dest) + entries[i].name.size() + 2;
                 char *new_path = malloc(path_length);
-                snprintf(new_path, path_length, "%s%s%s", dest, FS::hasEndSlash(dest) ? "" : "/", entries[i].name);
+                snprintf(new_path, path_length, "%s%s%s", dest, FS::hasEndSlash(dest) ? "" : "/", entries[i].name.c_str());
 
                 if (entries[i].isDir)
                 {
-                    if (strcmp(entries[i].name, "..") == 0)
+                    if (entries[i].name == "..")
                         continue;
 
                     remoteclient->Mkdir(new_path);
@@ -409,14 +409,14 @@ namespace Actions
                 }
                 else
                 {
-                    snprintf(activity_message, 1024, "%s %s", lang_strings[STR_UPLOADING], entries[i].path);
+                    snprintf(activity_message, 1024, "%s %s", lang_strings[STR_UPLOADING], entries[i].path.c_str());
                     bytes_to_download = entries[i].file_size;
                     bytes_transfered = 0;
                     prev_tick = Util::GetTick();
-                    ret = UploadFile(entries[i].path, new_path);
+                    ret = UploadFile(entries[i].path.c_str(), new_path);
                     if (ret <= 0)
                     {
-                        snprintf(status_message, 1023, "%s %s", lang_strings[STR_FAIL_UPLOAD_MSG], entries[i].path);
+                        snprintf(status_message, 1023, "%s %s", lang_strings[STR_FAIL_UPLOAD_MSG], entries[i].path.c_str());
                         free(new_path);
                         return ret;
                     }
@@ -426,18 +426,18 @@ namespace Actions
         }
         else
         {
-            int path_length = strlen(dest) + strlen(src.name) + 2;
+            int path_length = strlen(dest) + src.name.size() + 2;
             char *new_path = malloc(path_length);
-            snprintf(new_path, path_length, "%s%s%s", dest, FS::hasEndSlash(dest) ? "" : "/", src.name);
-            snprintf(activity_message, 1024, "%s %s", lang_strings[STR_UPLOADING], src.name);
+            snprintf(new_path, path_length, "%s%s%s", dest, FS::hasEndSlash(dest) ? "" : "/", src.name.c_str());
+            snprintf(activity_message, 1024, "%s %s", lang_strings[STR_UPLOADING], src.name.c_str());
             bytes_to_download = src.file_size;
             bytes_transfered = 0;
             prev_tick = Util::GetTick();
-            ret = UploadFile(src.path, new_path);
+            ret = UploadFile(src.path.c_str(), new_path);
             if (ret <= 0)
             {
                 free(new_path);
-                snprintf(status_message, 1023, "%s %s", lang_strings[STR_FAIL_UPLOAD_MSG], src.name);
+                snprintf(status_message, 1023, "%s %s", lang_strings[STR_FAIL_UPLOAD_MSG], src.name.c_str());
                 return 0;
             }
             free(new_path);
@@ -459,7 +459,7 @@ namespace Actions
             if (it->isDir)
             {
                 char new_dir[512];
-                sprintf(new_dir, "%s%s%s", remote_directory, FS::hasEndSlash(remote_directory) ? "" : "/", it->name);
+                sprintf(new_dir, "%s%s%s", remote_directory, FS::hasEndSlash(remote_directory) ? "" : "/", it->name.c_str());
                 Upload(*it, new_dir);
             }
             else
@@ -550,13 +550,13 @@ namespace Actions
                 if (stop_activity)
                     return 1;
 
-                int path_length = strlen(dest) + strlen(entries[i].name) + 2;
+                int path_length = strlen(dest) + entries[i].name.size() + 2;
                 char *new_path = malloc(path_length);
-                snprintf(new_path, path_length, "%s%s%s", dest, FS::hasEndSlash(dest) ? "" : "/", entries[i].name);
+                snprintf(new_path, path_length, "%s%s%s", dest, FS::hasEndSlash(dest) ? "" : "/", entries[i].name.c_str());
 
                 if (entries[i].isDir)
                 {
-                    if (strcmp(entries[i].name, "..") == 0)
+                    if (entries[i].name == "..")
                         continue;
 
                     FS::MkDirs(new_path);
@@ -569,11 +569,11 @@ namespace Actions
                 }
                 else
                 {
-                    snprintf(activity_message, 1024, "%s %s", lang_strings[STR_DOWNLOADING], entries[i].path);
-                    ret = DownloadFile(entries[i].path, new_path);
+                    snprintf(activity_message, 1024, "%s %s", lang_strings[STR_DOWNLOADING], entries[i].path.c_str());
+                    ret = DownloadFile(entries[i].path.c_str(), new_path);
                     if (ret <= 0)
                     {
-                        snprintf(status_message, 1023, "%s %s", lang_strings[STR_FAIL_DOWNLOAD_MSG], entries[i].path);
+                        snprintf(status_message, 1023, "%s %s", lang_strings[STR_FAIL_DOWNLOAD_MSG], entries[i].path.c_str());
                         free(new_path);
                         return ret;
                     }
@@ -583,15 +583,15 @@ namespace Actions
         }
         else
         {
-            int path_length = strlen(dest) + strlen(src.name) + 2;
+            int path_length = strlen(dest) + src.name.size() + 2;
             char *new_path = malloc(path_length);
-            snprintf(new_path, path_length, "%s%s%s", dest, FS::hasEndSlash(dest) ? "" : "/", src.name);
-            snprintf(activity_message, 1024, "%s %s", lang_strings[STR_DOWNLOADING], src.path);
-            ret = DownloadFile(src.path, new_path);
+            snprintf(new_path, path_length, "%s%s%s", dest, FS::hasEndSlash(dest) ? "" : "/", src.name.c_str());
+            snprintf(activity_message, 1024, "%s %s", lang_strings[STR_DOWNLOADING], src.path.c_str());
+            ret = DownloadFile(src.path.c_str(), new_path);
             if (ret <= 0)
             {
                 free(new_path);
-                snprintf(status_message, 1023, "%s %s", lang_strings[STR_FAIL_DOWNLOAD_MSG], src.path);
+                snprintf(status_message, 1023, "%s %s", lang_strings[STR_FAIL_DOWNLOAD_MSG], src.path.c_str());
                 return 0;
             }
             free(new_path);
@@ -613,7 +613,7 @@ namespace Actions
             if (it->isDir)
             {
                 char new_dir[512];
-                sprintf(new_dir, "%s%s%s", local_directory, FS::hasEndSlash(local_directory) ? "" : "/", it->name);
+                sprintf(new_dir, "%s%s%s", local_directory, FS::hasEndSlash(local_directory) ? "" : "/", it->name.c_str());
                 Download(*it, new_dir);
             }
             else
@@ -687,7 +687,7 @@ namespace Actions
                 int ret = ZipUtil::Extract(*it, extract_zip_folder);
                 if (ret == 0)
                 {
-                    sprintf(status_message, "%s %s", lang_strings[STR_FAILED_TO_EXTRACT], it->name);
+                    sprintf(status_message, "%s %s", lang_strings[STR_FAILED_TO_EXTRACT], it->name.c_str());
                     svcSleepThread(100000000ull);
                 }
             }
@@ -735,7 +735,7 @@ namespace Actions
                 int ret = ZipUtil::Extract(*it, extract_zip_folder, remoteclient);
                 if (ret == 0)
                 {
-                    sprintf(status_message, "%s %s", lang_strings[STR_FAILED_TO_EXTRACT], it->name);
+                    sprintf(status_message, "%s %s", lang_strings[STR_FAILED_TO_EXTRACT], it->name.c_str());
                     svcSleepThread(100000000ull);
                 }
             }
@@ -791,8 +791,8 @@ namespace Actions
                 if (stop_activity)
                     break;
 
-                if (strcmp(it->path, it->directory) != 0 && strlen(it->path) > strlen(it->directory))
-                    res = ZipUtil::ZipAddPath(a, it->path, strlen(it->directory) + 1);
+                if (it->path != it->directory && it->path.size() > it->directory.size())
+                    res = ZipUtil::ZipAddPath(a, it->path, it->directory.size() + 1);
                 else
                     res = -1;
 
@@ -936,7 +936,7 @@ namespace Actions
     {
         for (int i = 0; i < local_files.size(); i++)
         {
-            if (strcmp(local_files[i].name, "..") != 0)
+            if (local_files[i].name != "..")
                 multi_selected_local_files.insert(local_files[i]);
         }
     }
@@ -945,7 +945,7 @@ namespace Actions
     {
         for (int i = 0; i < remote_files.size(); i++)
         {
-            if (strcmp(remote_files[i].name, "..") != 0)
+            if (remote_files[i].name != "..")
                 multi_selected_remote_files.insert(remote_files[i]);
         }
     }
@@ -999,7 +999,7 @@ namespace Actions
             if (!isCopy && !FS::FolderExists(dest))
             {
                 errno = 0;
-                int ret = rename(src.path, dest);
+                int ret = rename(src.path.c_str(), dest);
                 if (ret != 0 && errno != EXDEV && errno != EEXIST)
                 {
                     return 0;
@@ -1013,13 +1013,13 @@ namespace Actions
                 if (stop_activity)
                     return 1;
 
-                int path_length = strlen(dest) + strlen(entries[i].name) + 2;
+                int path_length = strlen(dest) + entries[i].name.size() + 2;
                 char *new_path = (char *)malloc(path_length);
-                snprintf(new_path, path_length, "%s%s%s", dest, FS::hasEndSlash(dest) ? "" : "/", entries[i].name);
+                snprintf(new_path, path_length, "%s%s%s", dest, FS::hasEndSlash(dest) ? "" : "/", entries[i].name.c_str());
 
                 if (entries[i].isDir)
                 {
-                    if (strcmp(entries[i].name, "..") == 0)
+                    if (entries[i].name == "..")
                     {
                         free(new_path);
                         continue;
@@ -1034,14 +1034,14 @@ namespace Actions
                 }
                 else
                 {
-                    snprintf(activity_message, 1024, "%s %s", isCopy ? lang_strings[STR_COPYING] : lang_strings[STR_MOVING], entries[i].path);
+                    snprintf(activity_message, 1024, "%s %s", isCopy ? lang_strings[STR_COPYING] : lang_strings[STR_MOVING], entries[i].path.c_str());
                     bytes_to_download = entries[i].file_size;
                     bytes_transfered = 0;
                     prev_tick = Util::GetTick();
-                    ret = CopyOrMoveLocalFile(entries[i].path, new_path, isCopy);
+                    ret = CopyOrMoveLocalFile(entries[i].path.c_str(), new_path, isCopy);
                     if (ret <= 0)
                     {
-                        snprintf(status_message, 1023, "%s %s", isCopy ? lang_strings[STR_FAIL_COPY_MSG] : lang_strings[STR_FAIL_MOVE_MSG], entries[i].path);
+                        snprintf(status_message, 1023, "%s %s", isCopy ? lang_strings[STR_FAIL_COPY_MSG] : lang_strings[STR_FAIL_MOVE_MSG], entries[i].path.c_str());
                         free(new_path);
                         return ret;
                     }
@@ -1056,16 +1056,16 @@ namespace Actions
         }
         else
         {
-            int path_length = strlen(dest) + strlen(src.name) + 2;
+            int path_length = strlen(dest) + src.name.size() + 2;
             char *new_path = (char *)malloc(path_length);
-            snprintf(new_path, path_length, "%s%s%s", dest, FS::hasEndSlash(dest) ? "" : "/", src.name);
-            snprintf(activity_message, 1024, "%s %s", isCopy ? lang_strings[STR_COPYING] : lang_strings[STR_MOVING], src.name);
+            snprintf(new_path, path_length, "%s%s%s", dest, FS::hasEndSlash(dest) ? "" : "/", src.name.c_str());
+            snprintf(activity_message, 1024, "%s %s", isCopy ? lang_strings[STR_COPYING] : lang_strings[STR_MOVING], src.name.c_str());
             bytes_to_download = src.file_size;
-            ret = CopyOrMoveLocalFile(src.path, new_path, isCopy);
+            ret = CopyOrMoveLocalFile(src.path.c_str(), new_path, isCopy);
             if (ret <= 0)
             {
                 free(new_path);
-                snprintf(status_message, 1023, "%s %s", isCopy ? lang_strings[STR_FAIL_COPY_MSG] : lang_strings[STR_FAIL_MOVE_MSG], src.name);
+                snprintf(status_message, 1023, "%s %s", isCopy ? lang_strings[STR_FAIL_COPY_MSG] : lang_strings[STR_FAIL_MOVE_MSG], src.name.c_str());
                 return 0;
             }
             free(new_path);
@@ -1081,18 +1081,18 @@ namespace Actions
             if (stop_activity)
                 break;
 
-            if (strcmp(it->directory, local_directory) == 0)
+            if (it->directory == local_directory)
                 continue;
 
             if (it->isDir)
             {
-                if (strncmp(local_directory, it->path, strlen(it->path)) == 0)
+                if (std::string(local_directory).compare(0, it->path.size(), it->path) == 0)
                 {
                     snprintf(status_message, 1023, "%s", lang_strings[STR_CANT_MOVE_TO_SUBDIR_MSG]);
                     continue;
                 }
                 char new_dir[512];
-                sprintf(new_dir, "%s%s%s", local_directory, FS::hasEndSlash(local_directory) ? "" : "/", it->name);
+                sprintf(new_dir, "%s%s%s", local_directory, FS::hasEndSlash(local_directory) ? "" : "/", it->name.c_str());
                 CopyOrMove(*it, new_dir, false);
             }
             else
@@ -1134,18 +1134,18 @@ namespace Actions
             if (stop_activity)
                 break;
 
-            if (strcmp(it->directory, local_directory) == 0)
+            if (it->directory == local_directory)
                 continue;
 
             if (it->isDir)
             {
-                if (strncmp(local_directory, it->path, strlen(it->path)) == 0)
+                if (std::string(local_directory).compare(0, it->path.size(), it->path) == 0)
                 {
                     snprintf(status_message, 1023, "%s", lang_strings[STR_CANT_COPY_TO_SUBDIR_MSG]);
                     continue;
                 }
                 char new_dir[512];
-                sprintf(new_dir, "%s%s%s", local_directory, FS::hasEndSlash(local_directory) ? "" : "/", it->name);
+                sprintf(new_dir, "%s%s%s", local_directory, FS::hasEndSlash(local_directory) ? "" : "/", it->name.c_str());
                 CopyOrMove(*it, new_dir, true);
             }
             else
@@ -1224,24 +1224,24 @@ namespace Actions
             if (stop_activity)
                 break;
 
-            if (strcmp(it->directory, remote_directory) == 0)
+            if (it->directory == remote_directory)
                 continue;
 
             char new_path[1024];
-            sprintf(new_path, "%s%s%s", remote_directory, FS::hasEndSlash(remote_directory) ? "" : "/", it->name);
+            sprintf(new_path, "%s%s%s", remote_directory, FS::hasEndSlash(remote_directory) ? "" : "/", it->name.c_str());
             if (it->isDir)
             {
-                if (strncmp(remote_directory, it->path, strlen(it->path)) == 0)
+                if (std::string(remote_directory).compare(0, it->path.size(), it->path) == 0)
                 {
                     snprintf(status_message, 1023, "%s", lang_strings[STR_CANT_MOVE_TO_SUBDIR_MSG]);
                     continue;
                 }
             }
 
-            snprintf(activity_message, 1024, "%s %s", lang_strings[STR_MOVING], it->path);
+            snprintf(activity_message, 1024, "%s %s", lang_strings[STR_MOVING], it->path.c_str());
             int res = CopyOrMoveRemoteFile(it->path, new_path, false);
             if (res == 0)
-                snprintf(status_message, 1023, "%s - %s", it->name, lang_strings[STR_FAIL_COPY_MSG]);
+                snprintf(status_message, 1023, "%s - %s", it->name.c_str(), lang_strings[STR_FAIL_COPY_MSG]);
         }
         activity_inprogess = false;
         file_transfering = false;
@@ -1285,13 +1285,13 @@ namespace Actions
                 if (stop_activity)
                     return 1;
 
-                int path_length = strlen(dest) + strlen(entries[i].name) + 2;
+                int path_length = strlen(dest) + entries[i].name.size() + 2;
                 char *new_path = (char *)malloc(path_length);
-                snprintf(new_path, path_length, "%s%s%s", dest, FS::hasEndSlash(dest) ? "" : "/", entries[i].name);
+                snprintf(new_path, path_length, "%s%s%s", dest, FS::hasEndSlash(dest) ? "" : "/", entries[i].name.c_str());
 
                 if (entries[i].isDir)
                 {
-                    if (strcmp(entries[i].name, "..") == 0)
+                    if (entries[i].name == "..")
                         continue;
 
                     remoteclient->Mkdir(new_path);
@@ -1304,14 +1304,14 @@ namespace Actions
                 }
                 else
                 {
-                    snprintf(activity_message, 1024, "%s %s", lang_strings[STR_COPYING], entries[i].path);
+                    snprintf(activity_message, 1024, "%s %s", lang_strings[STR_COPYING], entries[i].path.c_str());
                     bytes_to_download = entries[i].file_size;
                     bytes_transfered = 0;
                     prev_tick = Util::GetTick();
                     ret = CopyOrMoveRemoteFile(entries[i].path, new_path, true);
                     if (ret <= 0)
                     {
-                        snprintf(status_message, 1023, "%s %s", lang_strings[STR_FAIL_COPY_MSG], entries[i].path);
+                        snprintf(status_message, 1023, "%s %s", lang_strings[STR_FAIL_COPY_MSG], entries[i].path.c_str());
                         free(new_path);
                         return ret;
                     }
@@ -1321,15 +1321,15 @@ namespace Actions
         }
         else
         {
-            int path_length = strlen(dest) + strlen(src.name) + 2;
+            int path_length = strlen(dest) + src.name.size() + 2;
             char *new_path = (char *)malloc(path_length);
-            snprintf(new_path, path_length, "%s%s%s", dest, FS::hasEndSlash(dest) ? "" : "/", src.name);
-            snprintf(activity_message, 1024, "%s %s", lang_strings[STR_COPYING], src.name);
+            snprintf(new_path, path_length, "%s%s%s", dest, FS::hasEndSlash(dest) ? "" : "/", src.name.c_str());
+            snprintf(activity_message, 1024, "%s %s", lang_strings[STR_COPYING], src.name.c_str());
             ret = CopyOrMoveRemoteFile(src.path, new_path, true);
             if (ret <= 0)
             {
                 free(new_path);
-                snprintf(status_message, 1023, "%s %s", lang_strings[STR_FAIL_COPY_MSG], src.name);
+                snprintf(status_message, 1023, "%s %s", lang_strings[STR_FAIL_COPY_MSG], src.name.c_str());
                 return 0;
             }
             free(new_path);
@@ -1345,27 +1345,27 @@ namespace Actions
             if (stop_activity)
                 break;
 
-            if (strcmp(it->directory, remote_directory) == 0)
+            if (it->directory == remote_directory)
                 continue;
 
             char new_path[1024];
-            sprintf(new_path, "%s%s%s", remote_directory, FS::hasEndSlash(remote_directory) ? "" : "/", it->name);
+            sprintf(new_path, "%s%s%s", remote_directory, FS::hasEndSlash(remote_directory) ? "" : "/", it->name.c_str());
             if (it->isDir)
             {
-                if (strncmp(remote_directory, it->path, strlen(it->path)) == 0)
+                if (std::string(remote_directory).compare(0, it->path.size(), it->path) == 0)
                 {
                     snprintf(status_message, 1023, "%s", lang_strings[STR_CANT_COPY_TO_SUBDIR_MSG]);
                     continue;
                 }
                 int res = CopyRemotePath(*it, new_path);
                 if (res == 0)
-                    snprintf(status_message, 1023, "%s - %s", it->name, lang_strings[STR_FAIL_COPY_MSG]);
+                    snprintf(status_message, 1023, "%s - %s", it->name.c_str(), lang_strings[STR_FAIL_COPY_MSG]);
             }
             else
             {
                 int res = CopyRemotePath(*it, remote_directory);
                 if (res == 0)
-                    snprintf(status_message, 1023, "%s - %s", it->name, lang_strings[STR_FAIL_COPY_MSG]);
+                    snprintf(status_message, 1023, "%s - %s", it->name.c_str(), lang_strings[STR_FAIL_COPY_MSG]);
             }
         }
         activity_inprogess = false;

@@ -126,7 +126,7 @@ namespace Windows
 
         if ((pad_prev & HidNpadButton_Y) && !(pad & HidNpadButton_Y) && !paused)
         {
-            if (selected_browser & LOCAL_BROWSER && strcmp(selected_local_file.name, "..") != 0)
+            if (selected_browser & LOCAL_BROWSER && selected_local_file.name != "..")
             {
                 auto search_item = multi_selected_local_files.find(selected_local_file);
                 if (search_item != multi_selected_local_files.end())
@@ -138,7 +138,7 @@ namespace Windows
                     multi_selected_local_files.insert(selected_local_file);
                 }
             }
-            if (selected_browser & REMOTE_BROWSER && strcmp(selected_remote_file.name, "..") != 0)
+            if (selected_browser & REMOTE_BROWSER && selected_remote_file.name != "..")
             {
                 auto search_item = multi_selected_remote_files.find(selected_remote_file);
                 if (search_item != multi_selected_remote_files.end())
@@ -191,13 +191,13 @@ namespace Windows
         {
             zipname = files.begin()->name;
         }
-        else if (strcmp(files.begin()->directory, "/") == 0)
+        else if (files.begin()->directory == "/")
         {
             zipname = "new_zip";
         }
         else
         {
-            zipname = std::string(files.begin()->directory);
+            zipname = files.begin()->directory;
             zipname = zipname.substr(zipname.find_last_of("/") + 1);
         }
 
@@ -240,7 +240,7 @@ namespace Windows
         }
 
 
-        std::string filename = std::string(files.begin()->name);
+        std::string filename = files.begin()->name;
         size_t dot_pos = filename.find_last_of(".");
         zipfolder = std::string(local_directory) + (Util::EndsWith(local_directory, "/") ? "" : "/") + filename.substr(0, dot_pos);
         return zipfolder;
@@ -508,7 +508,7 @@ namespace Windows
             {
                 ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(0, 255, 0, 255));
             }
-            if (ImGui::Selectable(item.name, false, ImGuiSelectableFlags_SpanAllColumns, ImVec2(609, 0)))
+            if (ImGui::Selectable(item.name.c_str(), false, ImGuiSelectableFlags_SpanAllColumns, ImVec2(609, 0)))
             {
                 selected_local_file = item;
                 saved_selected_browser = LOCAL_BROWSER;
@@ -541,10 +541,10 @@ namespace Windows
             }
             if (ImGui::IsItemHovered())
             {
-                if (ImGui::CalcTextSize(item.name).x > 450)
+                if (ImGui::CalcTextSize(item.name.c_str()).x > 450)
                 {
                     ImGui::BeginTooltip();
-                    ImGui::Text(item.name);
+                    ImGui::Text("%s", item.name.c_str());
                     ImGui::EndTooltip();
                 }
                 if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp) && !paused)
@@ -566,7 +566,7 @@ namespace Windows
             }
             if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows))
             {
-                if (strcmp(local_file_to_select, item.name) == 0)
+                if (strcmp(local_file_to_select, item.name.c_str()) == 0)
                 {
                     SetNavFocusHere();
                     ImGui::SetScrollHereY(0.5f);
@@ -691,7 +691,7 @@ namespace Windows
                 ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(0, 255, 0, 255));
             }
             ImGui::PushID(i);
-            if (ImGui::Selectable(item.name, false, ImGuiSelectableFlags_SpanAllColumns, ImVec2(609, 0)))
+            if (ImGui::Selectable(item.name.c_str(), false, ImGuiSelectableFlags_SpanAllColumns, ImVec2(609, 0)))
             {
                 selected_remote_file = item;
                 saved_selected_browser = REMOTE_BROWSER;
@@ -723,10 +723,10 @@ namespace Windows
             }
             if (ImGui::IsItemHovered())
             {
-                if (ImGui::CalcTextSize(item.name).x > 450)
+                if (ImGui::CalcTextSize(item.name.c_str()).x > 450)
                 {
                     ImGui::BeginTooltip();
-                    ImGui::Text(item.name);
+                    ImGui::Text("%s", item.name.c_str());
                     ImGui::EndTooltip();
                 }
                 if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp) && !paused)
@@ -753,7 +753,7 @@ namespace Windows
             }
             if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows))
             {
-                if (strcmp(remote_file_to_select, item.name) == 0)
+                if (strcmp(remote_file_to_select, item.name.c_str()) == 0)
                 {
                     SetNavFocusHere();
                     ImGui::SetScrollHereY(0.5f);
@@ -946,7 +946,7 @@ namespace Windows
                     for (std::vector<DirEntry>::iterator it = files.begin(); it != files.end(); ++it)
                     {
                         ImGui::SetCursorPosX(file_pos);
-                        ImGui::Text("%s", it->path);
+                        ImGui::Text("%s", it->path.c_str());
                     }
                     ImGui::EndTooltip();
                 }
@@ -1257,7 +1257,7 @@ namespace Windows
             ImGui::TextColored(colors[ImGuiCol_ButtonHovered], "%s:", lang_strings[STR_NAME]);
             ImGui::SameLine();
             ImGui::SetCursorPosX(105);
-            ImGui::TextWrapped(item.name);
+            ImGui::TextWrapped("%s", item.name.c_str());
             ImGui::Separator();
 
             ImGui::TextColored(colors[ImGuiCol_ButtonHovered], "%s:", lang_strings[STR_SIZE]);
@@ -1753,7 +1753,7 @@ namespace Windows
         case ACTION_RENAME_LOCAL:
             if (gui_mode != GUI_MODE_IME)
             {
-                sprintf(editor_text, "%s", selected_local_file.name);
+                sprintf(editor_text, "%s", selected_local_file.name.c_str());
                 ime_single_field = editor_text;
                 ResetImeCallbacks();
                 ime_field_size = 128;
@@ -1767,7 +1767,7 @@ namespace Windows
         case ACTION_RENAME_REMOTE:
             if (gui_mode != GUI_MODE_IME)
             {
-                sprintf(editor_text, "%s", selected_remote_file.name);
+                sprintf(editor_text, "%s", selected_remote_file.name.c_str());
                 ime_single_field = editor_text;
                 ResetImeCallbacks();
                 ime_field_size = 128;
@@ -1865,7 +1865,7 @@ namespace Windows
                 sprintf(status_message, "%s %d", lang_strings[STR_MAX_EDIT_FILE_SIZE_MSG], max_edit_file_size);
             else
             {
-                snprintf(edit_file, 255, "%s", selected_local_file.path);
+                snprintf(edit_file, 255, "%s", selected_local_file.path.c_str());
                 FS::LoadText(&edit_buffer, selected_local_file.path);
                 editor_inprogress = true;
             }
@@ -1877,7 +1877,7 @@ namespace Windows
                 sprintf(status_message, "%s %d", lang_strings[STR_MAX_EDIT_FILE_SIZE_MSG], max_edit_file_size);
             else if (remoteclient != nullptr && remoteclient->Get(TMP_EDITOR_FILE, selected_remote_file.path))
             {
-                snprintf(edit_file, 255, "%s", selected_remote_file.path);
+                snprintf(edit_file, 255, "%s", selected_remote_file.path.c_str());
                 FS::LoadText(&edit_buffer, TMP_EDITOR_FILE);
                 editor_inprogress = true;
             }
@@ -2000,11 +2000,11 @@ namespace Windows
         }
         else if (selected_action == ACTION_RENAME_LOCAL)
         {
-            Actions::RenameLocalFolder(selected_local_file.path, editor_text);
+            Actions::RenameLocalFolder(selected_local_file.path.c_str(), editor_text);
         }
         else if (selected_action == ACTION_RENAME_REMOTE)
         {
-            Actions::RenameRemoteFolder(selected_remote_file.path, editor_text);
+            Actions::RenameRemoteFolder(selected_remote_file.path.c_str(), editor_text);
         }
         else if (selected_action == ACTION_NEW_LOCAL_FILE)
         {

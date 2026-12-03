@@ -75,8 +75,8 @@ namespace Actions
     void HandleRefreshRemoteFiles();
     void CreateNewLocalFolder(char *new_folder);
     void CreateNewRemoteFolder(char *new_folder);
-    void RenameLocalFolder(char *old_path, char *new_path);
-    void RenameRemoteFolder(char *old_path, char *new_path);
+    void RenameLocalFolder(const char *old_path, const char *new_path);
+    void RenameRemoteFolder(const char *old_path, const char *new_path);
     void DeleteSelectedLocalFilesThread(void *argp);
     void DeleteSelectedLocalFiles();
     void DeleteSelectedRemotesFilesThread(void *argp);

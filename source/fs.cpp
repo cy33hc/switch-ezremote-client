@@ -232,16 +232,16 @@ namespace FS
     std::vector<DirEntry> ListDir(const std::string &ppath, int *err)
     {
         std::vector<DirEntry> out;
-        DirEntry entry;
+        DirEntry entry = DirEntry();
         std::string path = ppath;
 
-        memset(&entry, 0, sizeof(DirEntry));
-        sprintf(entry.directory, "%s", path.c_str());
-        sprintf(entry.name, "..");
-        sprintf(entry.display_size, lang_strings[STR_FOLDER]);
-        sprintf(entry.path, "%s", path.c_str());
+        DirEntrySetString(entry.directory, "%s", path.c_str());
+        DirEntrySetString(entry.name, "..");
+        sprintf(entry.display_size, "%s", lang_strings[STR_FOLDER]);
+        DirEntrySetString(entry.path, "%s", path.c_str());
         entry.file_size = 0;
         entry.isDir = true;
+        entry.selectable = false;
         out.push_back(entry);
 
         DIR *fd = opendir(path.c_str());
@@ -255,7 +255,7 @@ namespace FS
         while (true)
         {
             struct dirent *dirent;
-            DirEntry entry;
+            DirEntry entry = DirEntry();
             entry.selectable = true;
             dirent = readdir(fd);
             if (dirent == NULL)
@@ -265,19 +265,19 @@ namespace FS
             }
             else
             {
-                snprintf(entry.directory, 512, "%s", path.c_str());
-                snprintf(entry.name, 256, "%s", dirent->d_name);
+                DirEntrySetString(entry.directory, "%s", path.c_str());
+                DirEntrySetString(entry.name, "%s", dirent->d_name);
 
                 if (hasEndSlash(path.c_str()))
                 {
-                    sprintf(entry.path, "%s%s", path.c_str(), dirent->d_name);
+                    DirEntrySetString(entry.path, "%s%s", path.c_str(), dirent->d_name);
                 }
                 else
                 {
-                    sprintf(entry.path, "%s/%s", path.c_str(), dirent->d_name);
+                    DirEntrySetString(entry.path, "%s/%s", path.c_str(), dirent->d_name);
                 }
                 struct stat file_stat = {0};
-                stat(entry.path, &file_stat);
+                stat(entry.path.c_str(), &file_stat);
                 struct tm tm = *localtime(&file_stat.st_mtim.tv_sec);
                 entry.modified.day = tm.tm_mday;
                 entry.modified.month = tm.tm_mon + 1;
