@@ -145,6 +145,8 @@ char lang_strings[LANG_STRINGS_NUM][LANG_STR_SIZE] = {
 	"Failed to mount NFS share",															// STR_FAIL_MOUNT_NFS_MSG
 	"View Image",																			// STR_VIEW_IMAGE
 	"Language",                                                                             // STR_LANGUAGE
+	"Skip",                                                                                 // STR_SKIP
+	"Always overwrite",                                                                     // STR_ALWAYS_OVERWRITE
 };
 
 bool needs_extended_font = false;

@@ -138,7 +138,9 @@
 	FUNC(STR_FAIL_INIT_NFS_CONTEXT)      \
 	FUNC(STR_FAIL_MOUNT_NFS_MSG)         \
 	FUNC(STR_VIEW_IMAGE)                 \
-	FUNC(STR_LANGUAGE)
+	FUNC(STR_LANGUAGE)                   \
+	FUNC(STR_SKIP)                       \
+	FUNC(STR_ALWAYS_OVERWRITE)
 
 #define GET_VALUE(x) x,
 #define GET_STRING(x) #x,
@@ -148,7 +150,7 @@ enum
 	FOREACH_STR(GET_VALUE)
 };
 
-#define LANG_STRINGS_NUM 134
+#define LANG_STRINGS_NUM 136
 #define LANG_ID_SIZE 65
 #define LANG_STR_SIZE 384
 extern char lang_identifiers[LANG_STRINGS_NUM][LANG_ID_SIZE];

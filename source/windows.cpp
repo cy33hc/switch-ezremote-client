@@ -94,6 +94,7 @@ int confirm_transfer_state = -1;
 int overwrite_type = OVERWRITE_PROMPT;
 
 int confirm_state = CONFIRM_NONE;
+int confirm_kind = CONFIRM_KIND_YESNO;
 char confirm_message[256];
 ACTIONS action_to_take = ACTION_NONE;
 PadState padstate;
@@ -112,6 +113,7 @@ namespace Windows
         sprintf(remote_filter, "");
         dont_prompt_overwrite = false;
         confirm_transfer_state = -1;
+        confirm_kind = CONFIRM_KIND_YESNO;
         dont_prompt_overwrite_cb = false;
         overwrite_type = OVERWRITE_PROMPT;
         apply_native_filter_state = 2;
@@ -957,6 +959,7 @@ namespace Windows
             ImGui::PushID("Delete##settings");
             if (ImGui::Selectable(lang_strings[STR_DELETE], false, getSelectableFlag(REMOTE_ACTION_DELETE) | ImGuiSelectableFlags_DontClosePopups, ImVec2(220, 0)))
             {
+                confirm_kind = CONFIRM_KIND_YESNO;
                 confirm_state = CONFIRM_WAIT;
                 sprintf(confirm_message, lang_strings[STR_DEL_CONFIRM_MSG]);
                 if (local_browser_selected)
@@ -1162,41 +1165,95 @@ namespace Windows
 
         if (confirm_state == CONFIRM_WAIT)
         {
+            bool overwrite_prompt = (confirm_kind == CONFIRM_KIND_OVERWRITE);
+            float dialog_width = overwrite_prompt ? 720.0f : 500.0f;
+
             ImGui::OpenPopup(lang_strings[STR_CONFIRM]);
-            ImGui::SetNextWindowPos(ImVec2(400, 250));
-            ImGui::SetNextWindowSizeConstraints(ImVec2(500, 100), ImVec2(500, 200), NULL, NULL);
+            ImGui::SetNextWindowSizeConstraints(ImVec2(dialog_width, 100), ImVec2(dialog_width, 200), NULL, NULL);
+            ImGuiViewport *viewport = ImGui::GetMainViewport();
+            ImGui::SetNextWindowPos(
+                ImVec2(viewport->Pos.x + viewport->Size.x * 0.5f,
+                       viewport->Pos.y + viewport->Size.y * 0.5f),
+                ImGuiCond_Always, ImVec2(0.5f, 0.5f));
             if (ImGui::BeginPopupModal(lang_strings[STR_CONFIRM], NULL, ImGuiWindowFlags_AlwaysAutoResize))
             {
-                ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + 485);
-                ImGui::Text(confirm_message);
+                ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + dialog_width - 20);
+                ImGui::Text("%s", confirm_message);
                 ImGui::PopTextWrapPos();
                 ImGui::NewLine();
-                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 165);
                 ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 5);
-                if (ImGui::Button(lang_strings[STR_NO], ImVec2(60, 0)))
+
+                if (overwrite_prompt)
                 {
-                    confirm_state = CONFIRM_NO;
+                    // The worker thread owns the operation; the prompt only
+                    // answers it, so no action should be dispatched from here.
                     selected_action = ACTION_NONE;
-                    SetModalMode(false);
-                    ImGui::CloseCurrentPopup();
-                };
-                ImGui::SameLine();
-                if (ImGui::Button(lang_strings[STR_YES], ImVec2(60, 0)))
+                    float buttons_width = 120 + 140 + 200 + 120 + ImGui::GetStyle().ItemSpacing.x * 3;
+                    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (ImGui::GetContentRegionAvail().x - buttons_width) * 0.5f);
+                    if (ImGui::IsWindowAppearing())
+                    {
+                        ImGui::SetKeyboardFocusHere();
+                    }
+                    if (ImGui::Button(lang_strings[STR_SKIP], ImVec2(120, 0)))
+                    {
+                        confirm_state = CONFIRM_NO;
+                        SetModalMode(false);
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button(lang_strings[STR_OVERWRITE], ImVec2(140, 0)))
+                    {
+                        confirm_state = CONFIRM_YES;
+                        SetModalMode(false);
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button(lang_strings[STR_ALWAYS_OVERWRITE], ImVec2(200, 0)))
+                    {
+                        confirm_state = CONFIRM_ALL;
+                        SetModalMode(false);
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button(lang_strings[STR_CANCEL], ImVec2(120, 0)))
+                    {
+                        confirm_state = CONFIRM_CANCEL;
+                        SetModalMode(false);
+                        ImGui::CloseCurrentPopup();
+                    }
+                }
+                else
                 {
-                    confirm_state = CONFIRM_YES;
-                    selected_action = action_to_take;
-                    SetModalMode(false);
-                    ImGui::CloseCurrentPopup();
+                    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 165);
+                    if (ImGui::Button(lang_strings[STR_NO], ImVec2(60, 0)))
+                    {
+                        confirm_state = CONFIRM_NO;
+                        selected_action = ACTION_NONE;
+                        SetModalMode(false);
+                        ImGui::CloseCurrentPopup();
+                    };
+                    ImGui::SameLine();
+                    if (ImGui::Button(lang_strings[STR_YES], ImVec2(60, 0)))
+                    {
+                        confirm_state = CONFIRM_YES;
+                        selected_action = action_to_take;
+                        SetModalMode(false);
+                        ImGui::CloseCurrentPopup();
+                    }
                 }
                 ImGui::EndPopup();
             }
         }
 
-        if (confirm_transfer_state == 0)
+        if (confirm_transfer_state == 0 && !dont_prompt_overwrite)
         {
             ImGui::OpenPopup(lang_strings[STR_OVERWRITE_OPTIONS]);
-            ImGui::SetNextWindowPos(ImVec2(400, 220));
             ImGui::SetNextWindowSizeConstraints(ImVec2(480, 100), ImVec2(480, 400), NULL, NULL);
+            ImGuiViewport *viewport = ImGui::GetMainViewport();
+            ImGui::SetNextWindowPos(
+                ImVec2(viewport->Pos.x + viewport->Size.x * 0.5f,
+                       viewport->Pos.y + viewport->Size.y * 0.5f),
+                ImGuiCond_Always, ImVec2(0.5f, 0.5f));
             if (ImGui::BeginPopupModal(lang_strings[STR_OVERWRITE_OPTIONS], NULL, ImGuiWindowFlags_AlwaysAutoResize))
             {
                 ImGui::RadioButton(lang_strings[STR_DONT_OVERWRITE], &overwrite_type, 0);
@@ -1217,6 +1274,8 @@ namespace Windows
                     confirm_transfer_state = 2;
                     dont_prompt_overwrite_cb = dont_prompt_overwrite;
                     selected_action = ACTION_NONE;
+                    file_transfering = false;
+                    activity_inprogess = false;
                     ImGui::CloseCurrentPopup();
                 };
                 if (ImGui::IsWindowAppearing())
@@ -1712,9 +1771,9 @@ namespace Windows
                 activity_inprogess = true;
                 sprintf(activity_message, "%s", "");
                 stop_activity = false;
-                Actions::UploadFiles();
                 confirm_transfer_state = -1;
                 selected_action = ACTION_NONE;
+                Actions::UploadFiles();
             }
             break;
         case ACTION_DOWNLOAD:
@@ -1724,28 +1783,36 @@ namespace Windows
                 activity_inprogess = true;
                 sprintf(activity_message, "%s", "");
                 stop_activity = false;
-                Actions::DownloadFiles();
                 confirm_transfer_state = -1;
                 selected_action = ACTION_NONE;
+                Actions::DownloadFiles();
             }
             break;
         case ACTION_EXTRACT_LOCAL_ZIP:
-            sprintf(status_message, "%s", "");
-            activity_inprogess = true;
-            sprintf(activity_message, "%s", "");
-            stop_activity = false;
-            file_transfering = true;
-            selected_action = ACTION_NONE;
-            Actions::ExtractLocalZips();
+            if (dont_prompt_overwrite || (!dont_prompt_overwrite && confirm_transfer_state == 1))
+            {
+                sprintf(status_message, "%s", "");
+                activity_inprogess = true;
+                sprintf(activity_message, "%s", "");
+                stop_activity = false;
+                file_transfering = true;
+                confirm_transfer_state = -1;
+                selected_action = ACTION_NONE;
+                Actions::ExtractLocalZips();
+            }
             break;
         case ACTION_EXTRACT_REMOTE_ZIP:
-            sprintf(status_message, "%s", "");
-            activity_inprogess = true;
-            sprintf(activity_message, "%s", "");
-            stop_activity = false;
-            file_transfering = true;
-            selected_action = ACTION_NONE;
-            Actions::ExtractRemoteZips();
+            if (dont_prompt_overwrite || (!dont_prompt_overwrite && confirm_transfer_state == 1))
+            {
+                sprintf(status_message, "%s", "");
+                activity_inprogess = true;
+                sprintf(activity_message, "%s", "");
+                stop_activity = false;
+                file_transfering = true;
+                confirm_transfer_state = -1;
+                selected_action = ACTION_NONE;
+                Actions::ExtractRemoteZips();
+            }
             break;
         case ACTION_CREATE_LOCAL_ZIP:
             sprintf(status_message, "%s", "");
@@ -1837,6 +1904,7 @@ namespace Windows
                 sprintf(activity_message, "%s", "");
                 stop_activity = false;
                 confirm_transfer_state = -1;
+                selected_action = ACTION_NONE;
                 if (paste_action == ACTION_LOCAL_CUT)
                     Actions::MoveLocalFiles();
                 else if (paste_action == ACTION_LOCAL_COPY)
@@ -1845,7 +1913,6 @@ namespace Windows
                 {
                     activity_inprogess = false;
                 }
-                selected_action = ACTION_NONE;
             }
             break;
         case ACTION_VIEW_LOCAL_IMAGE:
@@ -2031,11 +2098,15 @@ namespace Windows
     void AfterExtractFolderCallback(int ime_result)
     {
         selected_action = ACTION_EXTRACT_LOCAL_ZIP;
+        confirm_transfer_state = 0;
+        dont_prompt_overwrite_cb = dont_prompt_overwrite;
     }
 
     void AfterExtractRemoteFolderCallback(int ime_result)
     {
         selected_action = ACTION_EXTRACT_REMOTE_ZIP;
+        confirm_transfer_state = 0;
+        dont_prompt_overwrite_cb = dont_prompt_overwrite;
     }
 
     void AfterZipFileCallback(int ime_result)

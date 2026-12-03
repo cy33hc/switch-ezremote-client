@@ -37,6 +37,7 @@ extern char confirm_message[];
 extern bool activity_inprogess;
 extern bool stop_activity;
 extern int confirm_state;
+extern int confirm_kind;
 extern int overwrite_type;
 extern ACTIONS action_to_take;
 extern bool file_transfering;

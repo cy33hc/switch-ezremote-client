@@ -38,9 +38,11 @@ struct RemoteArchiveData
     RemoteClient *client;
 };
 
+typedef bool (*ExtractOverwriteCallback)(const std::string &path);
+
 namespace ZipUtil
 {
     int ZipAddPath(struct archive *a, const std::string &path, int filename_start);
-    int Extract(const DirEntry &file, const std::string &dir, RemoteClient *client = nullptr);
+    int Extract(const DirEntry &file, const std::string &dir, RemoteClient *client = nullptr, ExtractOverwriteCallback overwrite_cb = nullptr);
 }
 #endif
