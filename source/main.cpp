@@ -25,42 +25,9 @@ namespace Services
     setExit();
 
     CONFIG::LoadConfig();
+    Lang::SetSystemLangIndex(lang);
     Lang::SetTranslation(lang);
-    FontType fontType = FONT_TYPE_LATIN;
-    if (strcasecmp(language, "Simplified Chinese") == 0 || lang == 6 || lang == 15)
-    {
-      fontType = FONT_TYPE_SIMPLIFIED_CHINESE;
-    }
-    else if (strcasecmp(language, "Traditional Chinese") == 0 || lang == 11 || lang == 16)
-    {
-      fontType = FONT_TYPE_TRADITIONAL_CHINESE;
-    }
-    else if (strcasecmp(language, "Korean") == 0 || lang == 7)
-    {
-      fontType = FONT_TYPE_KOREAN;
-    }
-    else if (strcasecmp(language, "Japanese") == 0 || strcasecmp(language, "Ryukyuan") == 0 || lang == 0)
-    {
-      fontType = FONT_TYPE_JAPANESE;
-    }
-    else if (strcasecmp(language, "Thai") == 0)
-    {
-      fontType = FONT_TYPE_THAI;
-    }
-    else if (strcasecmp(language, "Arabic") == 0)
-    {
-      fontType = FONT_TYPE_ARABIC;
-    }
-    else if (strcasecmp(language, "Vietnamese") == 0)
-    {
-      fontType = FONT_TYPE_VIETNAMESE;
-    }
-    else if (strcasecmp(language, "Greek") == 0)
-    {
-      fontType = FONT_TYPE_GREEK;
-    }
-
-    GUI::Init(fontType);
+    GUI::Init(GUI::GetFontTypeForLanguage());
     plExit();
 
     return 0;

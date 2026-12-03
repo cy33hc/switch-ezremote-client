@@ -151,6 +151,31 @@ bool needs_extended_font = false;
 
 namespace Lang
 {
+	static bool reload_pending = false;
+	static std::string applied_language;
+	static SetLanguage system_lang_index = (SetLanguage)0;
+
+	void SetSystemLangIndex(SetLanguage lang_code)
+	{
+		system_lang_index = lang_code;
+	}
+
+	SetLanguage GetSystemLangIndex()
+	{
+		return system_lang_index;
+	}
+
+	void RequestReload()
+	{
+		reload_pending = true;
+	}
+
+	void SyncRequest()
+	{
+		if (applied_language != std::string(language))
+			reload_pending = true;
+	}
+
 	void SetTranslation(SetLanguage lang_code)
 	{
 		char langFile[LANG_STR_SIZE * 2];
@@ -158,7 +183,7 @@ namespace Lang
 
 		std::string lang = std::string(language);
 		lang = Util::Trim(lang, " ");
-		if (lang.size() > 0)
+		if (lang.size() > 0 && lang.compare("Default") != 0)
 		{
 			sprintf(langFile, "romfs:/lang/%s.ini", lang.c_str());
 		}
@@ -239,5 +264,17 @@ namespace Lang
 		int num;
 		sscanf(last_site, "%[^ ] %d", buf, &num);
 		sprintf(display_site, "%s %d", lang_strings[STR_SITE], num);
+
+		applied_language = std::string(language);
+	}
+
+	bool ApplyPendingReload()
+	{
+		if (!reload_pending)
+			return false;
+
+		reload_pending = false;
+		SetTranslation(system_lang_index);
+		return true;
 	}
 }

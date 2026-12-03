@@ -14,6 +14,8 @@ namespace GUI
 {
     int RenderLoop(void);
     bool Init(FontType font_type);
+    FontType GetFontTypeForLanguage(void);
+    bool ReloadFonts(void);
     bool SwapBuffers(void);
     void Render(void);
     void Exit(void);

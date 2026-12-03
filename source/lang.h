@@ -158,6 +158,18 @@ extern bool needs_extended_font;
 namespace Lang
 {
 	void SetTranslation(SetLanguage lang_code);
+	void SetSystemLangIndex(SetLanguage lang_code);
+	SetLanguage GetSystemLangIndex();
+	// Ask for the table to be reloaded; applied by the render loop so no
+	// worker thread rewrites lang_strings while the UI is reading it.
+	void RequestReload();
+	// Raises the reload flag when the configured language differs from the
+	// one currently applied.
+	void SyncRequest();
+	// Applies a pending reload; call once per frame from the UI thread before
+	// starting a new ImGui frame. Returns true when it reloaded, so the caller
+	// can rebuild the font atlas for the new language.
+	bool ApplyPendingReload();
 }
 
 #endif

@@ -1530,7 +1530,13 @@ namespace Windows
                         ImGui::SetCursorPosX(ImGui::GetCursorPosX()+3);
                         if (ImGui::Selectable(langs[n].c_str(), is_selected, ImGuiSelectableFlags_None, ImVec2(270, 0)))
                         {
-                            sprintf(language, "%s", langs[n].c_str());
+                            if (strcmp(language, langs[n].c_str()) != 0)
+                            {
+                                sprintf(language, "%s", langs[n].c_str());
+                                // Applied at the start of the next frame, where it
+                                // is safe to rebuild the language strings and fonts.
+                                Lang::RequestReload();
+                            }
                         }
 
                         // Set the initial focus when opening the combo (scrolling + keyboard navigation focus)

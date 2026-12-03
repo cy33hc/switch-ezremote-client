@@ -116,6 +116,8 @@ namespace CONFIG
 
         WriteIniFile(CONFIG_INI_FILE);
         CloseIniFile();
+
+        Lang::SyncRequest();
     }
 
     void SetClientType(RemoteSettings *setting)
