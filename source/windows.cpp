@@ -12,6 +12,7 @@
 #include "ime_dialog.h"
 #include "IconsFontAwesome6.h"
 #include "textures.h"
+#include "imgui_internal.h"
 
 extern "C"
 {
@@ -64,6 +65,7 @@ bool file_transfering = false;
 bool set_focus_to_local = false;
 bool set_focus_to_remote = false;
 bool focus_connect_button = false;
+bool set_focus_to_connect = false;
 char extract_zip_folder[256];
 char zip_file_path[384];
 bool show_settings = false;
@@ -156,7 +158,14 @@ namespace Windows
 
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1) && !paused)
         {
-            set_focus_to_remote = true;
+            if(remoteclient != nullptr && remoteclient->IsConnected())
+            {
+                set_focus_to_remote = true;
+            }
+            else
+            {
+                set_focus_to_connect = true;
+            }
         }
 
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1) && !paused)
@@ -254,6 +263,7 @@ namespace Windows
         if (paused || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
         {
             focus_connect_button = false;
+            set_focus_to_connect = false;
         }
 
         static char title[64];
@@ -266,16 +276,18 @@ namespace Windows
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 4);
         bool is_connected = remoteclient != nullptr && remoteclient->IsConnected();
 
-        if (ImGui::IsWindowAppearing() || focus_connect_button)
-        {
-            ImGui::SetKeyboardFocusHere();
-            focus_connect_button = false;
-        }
-
         sprintf(id, "%s###connectbutton", is_connected ? lang_strings[STR_DISCONNECT] : lang_strings[STR_CONNECT]);
         if (ImGui::Button(id, ImVec2(140, 0)))
         {
             selected_action = is_connected ? ACTION_DISCONNECT : ACTION_CONNECT;
+        }
+        if (ImGui::IsWindowAppearing() || focus_connect_button || set_focus_to_connect)
+        {
+            ImGui::SetWindowFocus();
+            SetNavFocusHere();
+            GImGui->NavDisableHighlight = false;
+            focus_connect_button = false;
+            set_focus_to_connect = false;
         }
         if (ImGui::IsItemHovered())
         {
@@ -1891,6 +1903,10 @@ namespace Windows
         case ACTION_CONNECT:
             sprintf(status_message, "%s", "");
             Actions::Connect();
+            if(remoteclient != nullptr && remoteclient->IsConnected())
+            {
+                set_focus_to_remote = true;
+            }
             break;
         case ACTION_DISCONNECT:
             sprintf(status_message, "%s", "");
