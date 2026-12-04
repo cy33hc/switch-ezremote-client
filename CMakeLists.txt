@@ -40,6 +40,7 @@ add_executable(${TARGET}
   source/clients/webdav.cpp
   source/main.cpp
   source/inifile.c
+  source/crypt.c
   source/lang.cpp
   source/fs.cpp
   source/actions.cpp

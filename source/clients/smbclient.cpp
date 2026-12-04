@@ -155,22 +155,22 @@ int SmbClient::Rmdir(const std::string &path, bool recursive)
 
 		if (list[i].isDir && recursive)
 		{
-			if (strcmp(list[i].name, "..") == 0)
+			if (list[i].name == "..")
 				continue;
 			ret = Rmdir(list[i].path, recursive);
 			if (ret == 0)
 			{
-				snprintf(status_message, 1023,"%s %s", lang_strings[STR_FAIL_DEL_DIR_MSG], list[i].path);
+				snprintf(status_message, 1023,"%s %s", lang_strings[STR_FAIL_DEL_DIR_MSG], list[i].path.c_str());
 				return 0;
 			}
 		}
 		else
 		{
-			snprintf(activity_message, 1023, "%s %s\n", lang_strings[STR_DELETING], list[i].path);
+			snprintf(activity_message, 1023, "%s %s\n", lang_strings[STR_DELETING], list[i].path.c_str());
 			ret = Delete(list[i].path);
 			if (ret == 0)
 			{
-				snprintf(status_message, 1023,"%s %s", lang_strings[STR_FAIL_DEL_FILE_MSG], list[i].path);
+				snprintf(status_message, 1023,"%s %s", lang_strings[STR_FAIL_DEL_FILE_MSG], list[i].path.c_str());
 				return 0;
 			}
 		}
@@ -419,19 +419,19 @@ std::vector<DirEntry> SmbClient::ListDir(const std::string &path)
 	while ((ent = smb2_readdir(smb2, dir)))
 	{
 		DirEntry entry;
-		memset(&entry, 0, sizeof(entry));
+		entry = DirEntry();
 
-		snprintf(entry.directory, 511, "%s", path.c_str());
-		snprintf(entry.name, 255, "%s", ent->name);
+		DirEntrySetString(entry.directory, "%s", path.c_str());
+		DirEntrySetString(entry.name, "%s", ent->name);
 		entry.file_size = ent->st.smb2_size;
 		entry.selectable = true;
 		if (path.length() > 0 && path[path.length() - 1] == '/')
 		{
-			sprintf(entry.path, "%s%s", path.c_str(), ent->name);
+			DirEntrySetString(entry.path, "%s%s", path.c_str(), ent->name);
 		}
 		else
 		{
-			sprintf(entry.path, "%s/%s", path.c_str(), ent->name);
+			DirEntrySetString(entry.path, "%s/%s", path.c_str(), ent->name);
 		}
 
 		time_t t = (time_t)ent->st.smb2_mtime;
@@ -474,7 +474,7 @@ std::vector<DirEntry> SmbClient::ListDir(const std::string &path)
 			sprintf(entry.display_size, "%s", lang_strings[STR_FOLDER]);
 			break;
 		}
-		if (strcmp(entry.name, "..") != 0 && strcmp(entry.name, ".") != 0)
+		if (entry.name != ".." && entry.name != ".")
 			out.push_back(entry);
 	}
 	smb2_closedir(smb2, dir);

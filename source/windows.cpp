@@ -12,7 +12,6 @@
 #include "ime_dialog.h"
 #include "IconsFontAwesome6.h"
 #include "textures.h"
-#include "imgui_internal.h"
 
 extern "C"
 {
@@ -22,7 +21,6 @@ extern "C"
 #define MAX_IMAGE_WIDTH 1280
 #define MAX_IMAGE_HEIGHT 720
 
-static u64 pad_prev;
 bool paused = false;
 int view_mode;
 static float scroll_direction = 0.0f;
@@ -96,6 +94,7 @@ int confirm_transfer_state = -1;
 int overwrite_type = OVERWRITE_PROMPT;
 
 int confirm_state = CONFIRM_NONE;
+int confirm_kind = CONFIRM_KIND_YESNO;
 char confirm_message[256];
 ACTIONS action_to_take = ACTION_NONE;
 PadState padstate;
@@ -114,6 +113,7 @@ namespace Windows
         sprintf(remote_filter, "");
         dont_prompt_overwrite = false;
         confirm_transfer_state = -1;
+        confirm_kind = CONFIRM_KIND_YESNO;
         dont_prompt_overwrite_cb = false;
         overwrite_type = OVERWRITE_PROMPT;
         apply_native_filter_state = 2;
@@ -121,14 +121,14 @@ namespace Windows
         Actions::RefreshLocalFiles(false);
     }
 
-    void HandleWindowInput(u64 pad)
+    void HandleWindowInput()
     {
         ImGuiIO &io = ImGui::GetIO();
         (void)io;
 
-        if ((pad_prev & HidNpadButton_Y) && !(pad & HidNpadButton_Y) && !paused)
+        if (ImGui::IsKeyPressed(ImGuiKey_A) && !paused)
         {
-            if (selected_browser & LOCAL_BROWSER && strcmp(selected_local_file.name, "..") != 0)
+            if (selected_browser & LOCAL_BROWSER && selected_local_file.name != "..")
             {
                 auto search_item = multi_selected_local_files.find(selected_local_file);
                 if (search_item != multi_selected_local_files.end())
@@ -140,7 +140,7 @@ namespace Windows
                     multi_selected_local_files.insert(selected_local_file);
                 }
             }
-            if (selected_browser & REMOTE_BROWSER && strcmp(selected_remote_file.name, "..") != 0)
+            if (selected_browser & REMOTE_BROWSER && selected_remote_file.name != "..")
             {
                 auto search_item = multi_selected_remote_files.find(selected_remote_file);
                 if (search_item != multi_selected_remote_files.end())
@@ -154,7 +154,7 @@ namespace Windows
             }
         }
 
-        if ((pad_prev & HidNpadButton_R) && !(pad & HidNpadButton_R) && !paused)
+        if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1) && !paused)
         {
             if(remoteclient != nullptr && remoteclient->IsConnected())
             {
@@ -166,17 +166,15 @@ namespace Windows
             }
         }
 
-        if ((pad_prev & HidNpadButton_L) && !(pad & HidNpadButton_L) && !paused)
+        if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1) && !paused)
         {
             set_focus_to_local = true;
         }
 
-        if ((pad_prev & HidNpadButton_Plus) && !(pad & HidNpadButton_Plus) && !paused)
+        if (ImGui::IsKeyPressed(ImGuiKey_GamepadStart) && !paused)
         {
             selected_action = ACTION_DISCONNECT_AND_EXIT;
         }
-
-        pad_prev = pad;
     }
 
     void SetModalMode(bool modal)
@@ -200,13 +198,13 @@ namespace Windows
         {
             zipname = files.begin()->name;
         }
-        else if (strcmp(files.begin()->directory, "/") == 0)
+        else if (files.begin()->directory == "/")
         {
             zipname = "new_zip";
         }
         else
         {
-            zipname = std::string(files.begin()->directory);
+            zipname = files.begin()->directory;
             zipname = zipname.substr(zipname.find_last_of("/") + 1);
         }
 
@@ -249,7 +247,7 @@ namespace Windows
         }
 
 
-        std::string filename = std::string(files.begin()->name);
+        std::string filename = files.begin()->name;
         size_t dot_pos = filename.find_last_of(".");
         zipfolder = std::string(local_directory) + (Util::EndsWith(local_directory, "/") ? "" : "/") + filename.substr(0, dot_pos);
         return zipfolder;
@@ -259,6 +257,12 @@ namespace Windows
     {
         ImGuiStyle *style = &ImGui::GetStyle();
         ImVec4 *colors = style->Colors;
+
+        if (paused || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+        {
+            set_focus_to_connect = false;
+        }
+
         static char title[64];
         sprintf(title, "ezRemote %s", lang_strings[STR_CONNECTION_SETTINGS]);
         BeginGroupPanel(title, ImVec2(1265, 100));
@@ -269,17 +273,16 @@ namespace Windows
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 4);
         bool is_connected = remoteclient != nullptr && remoteclient->IsConnected();
 
+        if (ImGui::IsWindowAppearing() || set_focus_to_connect)
+        {
+            ImGui::SetKeyboardFocusHere();
+            set_focus_to_connect = false;
+        }
+
         sprintf(id, "%s###connectbutton", is_connected ? lang_strings[STR_DISCONNECT] : lang_strings[STR_CONNECT]);
         if (ImGui::Button(id, ImVec2(140, 0)))
         {
             selected_action = is_connected ? ACTION_DISCONNECT : ACTION_CONNECT;
-        }
-        if (ImGui::IsWindowAppearing() || set_focus_to_connect)
-        {
-            ImGui::SetWindowFocus(); 
-            SetNavFocusHere();
-            GImGui->NavDisableHighlight = false;
-            set_focus_to_connect = false;
         }
         if (ImGui::IsItemHovered())
         {
@@ -520,7 +523,7 @@ namespace Windows
             {
                 ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(0, 255, 0, 255));
             }
-            if (ImGui::Selectable(item.name, false, ImGuiSelectableFlags_SpanAllColumns, ImVec2(609, 0)))
+            if (ImGui::Selectable(item.name.c_str(), false, ImGuiSelectableFlags_SpanAllColumns, ImVec2(609, 0)))
             {
                 selected_local_file = item;
                 saved_selected_browser = LOCAL_BROWSER;
@@ -553,10 +556,10 @@ namespace Windows
             }
             if (ImGui::IsItemHovered())
             {
-                if (ImGui::CalcTextSize(item.name).x > 450)
+                if (ImGui::CalcTextSize(item.name.c_str()).x > 450)
                 {
                     ImGui::BeginTooltip();
-                    ImGui::Text(item.name);
+                    ImGui::Text("%s", item.name.c_str());
                     ImGui::EndTooltip();
                 }
                 if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp) && !paused)
@@ -578,7 +581,7 @@ namespace Windows
             }
             if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows))
             {
-                if (strcmp(local_file_to_select, item.name) == 0)
+                if (strcmp(local_file_to_select, item.name.c_str()) == 0)
                 {
                     SetNavFocusHere();
                     ImGui::SetScrollHereY(0.5f);
@@ -703,7 +706,7 @@ namespace Windows
                 ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(0, 255, 0, 255));
             }
             ImGui::PushID(i);
-            if (ImGui::Selectable(item.name, false, ImGuiSelectableFlags_SpanAllColumns, ImVec2(609, 0)))
+            if (ImGui::Selectable(item.name.c_str(), false, ImGuiSelectableFlags_SpanAllColumns, ImVec2(609, 0)))
             {
                 selected_remote_file = item;
                 saved_selected_browser = REMOTE_BROWSER;
@@ -735,10 +738,10 @@ namespace Windows
             }
             if (ImGui::IsItemHovered())
             {
-                if (ImGui::CalcTextSize(item.name).x > 450)
+                if (ImGui::CalcTextSize(item.name.c_str()).x > 450)
                 {
                     ImGui::BeginTooltip();
-                    ImGui::Text(item.name);
+                    ImGui::Text("%s", item.name.c_str());
                     ImGui::EndTooltip();
                 }
                 if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp) && !paused)
@@ -765,7 +768,7 @@ namespace Windows
             }
             if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows))
             {
-                if (strcmp(remote_file_to_select, item.name) == 0)
+                if (strcmp(remote_file_to_select, item.name.c_str()) == 0)
                 {
                     SetNavFocusHere();
                     ImGui::SetScrollHereY(0.5f);
@@ -958,7 +961,7 @@ namespace Windows
                     for (std::vector<DirEntry>::iterator it = files.begin(); it != files.end(); ++it)
                     {
                         ImGui::SetCursorPosX(file_pos);
-                        ImGui::Text("%s", it->path);
+                        ImGui::Text("%s", it->path.c_str());
                     }
                     ImGui::EndTooltip();
                 }
@@ -969,6 +972,7 @@ namespace Windows
             ImGui::PushID("Delete##settings");
             if (ImGui::Selectable(lang_strings[STR_DELETE], false, getSelectableFlag(REMOTE_ACTION_DELETE) | ImGuiSelectableFlags_DontClosePopups, ImVec2(220, 0)))
             {
+                confirm_kind = CONFIRM_KIND_YESNO;
                 confirm_state = CONFIRM_WAIT;
                 sprintf(confirm_message, lang_strings[STR_DEL_CONFIRM_MSG]);
                 if (local_browser_selected)
@@ -1174,41 +1178,95 @@ namespace Windows
 
         if (confirm_state == CONFIRM_WAIT)
         {
+            bool overwrite_prompt = (confirm_kind == CONFIRM_KIND_OVERWRITE);
+            float dialog_width = overwrite_prompt ? 720.0f : 500.0f;
+
             ImGui::OpenPopup(lang_strings[STR_CONFIRM]);
-            ImGui::SetNextWindowPos(ImVec2(400, 250));
-            ImGui::SetNextWindowSizeConstraints(ImVec2(500, 100), ImVec2(500, 200), NULL, NULL);
+            ImGui::SetNextWindowSizeConstraints(ImVec2(dialog_width, 100), ImVec2(dialog_width, 200), NULL, NULL);
+            ImGuiViewport *viewport = ImGui::GetMainViewport();
+            ImGui::SetNextWindowPos(
+                ImVec2(viewport->Pos.x + viewport->Size.x * 0.5f,
+                       viewport->Pos.y + viewport->Size.y * 0.5f),
+                ImGuiCond_Always, ImVec2(0.5f, 0.5f));
             if (ImGui::BeginPopupModal(lang_strings[STR_CONFIRM], NULL, ImGuiWindowFlags_AlwaysAutoResize))
             {
-                ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + 485);
-                ImGui::Text(confirm_message);
+                ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + dialog_width - 20);
+                ImGui::Text("%s", confirm_message);
                 ImGui::PopTextWrapPos();
                 ImGui::NewLine();
-                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 165);
                 ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 5);
-                if (ImGui::Button(lang_strings[STR_NO], ImVec2(60, 0)))
+
+                if (overwrite_prompt)
                 {
-                    confirm_state = CONFIRM_NO;
+                    // The worker thread owns the operation; the prompt only
+                    // answers it, so no action should be dispatched from here.
                     selected_action = ACTION_NONE;
-                    SetModalMode(false);
-                    ImGui::CloseCurrentPopup();
-                };
-                ImGui::SameLine();
-                if (ImGui::Button(lang_strings[STR_YES], ImVec2(60, 0)))
+                    float buttons_width = 120 + 140 + 200 + 120 + ImGui::GetStyle().ItemSpacing.x * 3;
+                    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (ImGui::GetContentRegionAvail().x - buttons_width) * 0.5f);
+                    if (ImGui::IsWindowAppearing())
+                    {
+                        ImGui::SetKeyboardFocusHere();
+                    }
+                    if (ImGui::Button(lang_strings[STR_SKIP], ImVec2(120, 0)))
+                    {
+                        confirm_state = CONFIRM_NO;
+                        SetModalMode(false);
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button(lang_strings[STR_OVERWRITE], ImVec2(140, 0)))
+                    {
+                        confirm_state = CONFIRM_YES;
+                        SetModalMode(false);
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button(lang_strings[STR_ALWAYS_OVERWRITE], ImVec2(200, 0)))
+                    {
+                        confirm_state = CONFIRM_ALL;
+                        SetModalMode(false);
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button(lang_strings[STR_CANCEL], ImVec2(120, 0)))
+                    {
+                        confirm_state = CONFIRM_CANCEL;
+                        SetModalMode(false);
+                        ImGui::CloseCurrentPopup();
+                    }
+                }
+                else
                 {
-                    confirm_state = CONFIRM_YES;
-                    selected_action = action_to_take;
-                    SetModalMode(false);
-                    ImGui::CloseCurrentPopup();
+                    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 165);
+                    if (ImGui::Button(lang_strings[STR_NO], ImVec2(60, 0)))
+                    {
+                        confirm_state = CONFIRM_NO;
+                        selected_action = ACTION_NONE;
+                        SetModalMode(false);
+                        ImGui::CloseCurrentPopup();
+                    };
+                    ImGui::SameLine();
+                    if (ImGui::Button(lang_strings[STR_YES], ImVec2(60, 0)))
+                    {
+                        confirm_state = CONFIRM_YES;
+                        selected_action = action_to_take;
+                        SetModalMode(false);
+                        ImGui::CloseCurrentPopup();
+                    }
                 }
                 ImGui::EndPopup();
             }
         }
 
-        if (confirm_transfer_state == 0)
+        if (confirm_transfer_state == 0 && !dont_prompt_overwrite)
         {
             ImGui::OpenPopup(lang_strings[STR_OVERWRITE_OPTIONS]);
-            ImGui::SetNextWindowPos(ImVec2(400, 220));
             ImGui::SetNextWindowSizeConstraints(ImVec2(480, 100), ImVec2(480, 400), NULL, NULL);
+            ImGuiViewport *viewport = ImGui::GetMainViewport();
+            ImGui::SetNextWindowPos(
+                ImVec2(viewport->Pos.x + viewport->Size.x * 0.5f,
+                       viewport->Pos.y + viewport->Size.y * 0.5f),
+                ImGuiCond_Always, ImVec2(0.5f, 0.5f));
             if (ImGui::BeginPopupModal(lang_strings[STR_OVERWRITE_OPTIONS], NULL, ImGuiWindowFlags_AlwaysAutoResize))
             {
                 ImGui::RadioButton(lang_strings[STR_DONT_OVERWRITE], &overwrite_type, 0);
@@ -1229,6 +1287,8 @@ namespace Windows
                     confirm_transfer_state = 2;
                     dont_prompt_overwrite_cb = dont_prompt_overwrite;
                     selected_action = ACTION_NONE;
+                    file_transfering = false;
+                    activity_inprogess = false;
                     ImGui::CloseCurrentPopup();
                 };
                 if (ImGui::IsWindowAppearing())
@@ -1269,7 +1329,7 @@ namespace Windows
             ImGui::TextColored(colors[ImGuiCol_ButtonHovered], "%s:", lang_strings[STR_NAME]);
             ImGui::SameLine();
             ImGui::SetCursorPosX(105);
-            ImGui::TextWrapped(item.name);
+            ImGui::TextWrapped("%s", item.name.c_str());
             ImGui::Separator();
 
             ImGui::TextColored(colors[ImGuiCol_ButtonHovered], "%s:", lang_strings[STR_SIZE]);
@@ -1542,7 +1602,13 @@ namespace Windows
                         ImGui::SetCursorPosX(ImGui::GetCursorPosX()+3);
                         if (ImGui::Selectable(langs[n].c_str(), is_selected, ImGuiSelectableFlags_None, ImVec2(270, 0)))
                         {
-                            sprintf(language, "%s", langs[n].c_str());
+                            if (strcmp(language, langs[n].c_str()) != 0)
+                            {
+                                sprintf(language, "%s", langs[n].c_str());
+                                // Applied at the start of the next frame, where it
+                                // is safe to rebuild the language strings and fonts.
+                                Lang::RequestReload();
+                            }
                         }
 
                         // Set the initial focus when opening the combo (scrolling + keyboard navigation focus)
@@ -1652,6 +1718,15 @@ namespace Windows
             ShowActionsDialog();
             ShowEditorDialog();
             ShowImageDialog();
+
+            static bool browser_was_selected = false;
+            bool browser_selected = selected_browser != 0;
+            bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+            if (!paused && !popup_open && browser_was_selected && !browser_selected)
+            {
+                set_focus_to_connect = true;
+            }
+            browser_was_selected = browser_selected;
         }
         ImGui::End();
     }
@@ -1718,9 +1793,9 @@ namespace Windows
                 activity_inprogess = true;
                 sprintf(activity_message, "%s", "");
                 stop_activity = false;
-                Actions::UploadFiles();
                 confirm_transfer_state = -1;
                 selected_action = ACTION_NONE;
+                Actions::UploadFiles();
             }
             break;
         case ACTION_DOWNLOAD:
@@ -1730,28 +1805,36 @@ namespace Windows
                 activity_inprogess = true;
                 sprintf(activity_message, "%s", "");
                 stop_activity = false;
-                Actions::DownloadFiles();
                 confirm_transfer_state = -1;
                 selected_action = ACTION_NONE;
+                Actions::DownloadFiles();
             }
             break;
         case ACTION_EXTRACT_LOCAL_ZIP:
-            sprintf(status_message, "%s", "");
-            activity_inprogess = true;
-            sprintf(activity_message, "%s", "");
-            stop_activity = false;
-            file_transfering = true;
-            selected_action = ACTION_NONE;
-            Actions::ExtractLocalZips();
+            if (dont_prompt_overwrite || (!dont_prompt_overwrite && confirm_transfer_state == 1))
+            {
+                sprintf(status_message, "%s", "");
+                activity_inprogess = true;
+                sprintf(activity_message, "%s", "");
+                stop_activity = false;
+                file_transfering = true;
+                confirm_transfer_state = -1;
+                selected_action = ACTION_NONE;
+                Actions::ExtractLocalZips();
+            }
             break;
         case ACTION_EXTRACT_REMOTE_ZIP:
-            sprintf(status_message, "%s", "");
-            activity_inprogess = true;
-            sprintf(activity_message, "%s", "");
-            stop_activity = false;
-            file_transfering = true;
-            selected_action = ACTION_NONE;
-            Actions::ExtractRemoteZips();
+            if (dont_prompt_overwrite || (!dont_prompt_overwrite && confirm_transfer_state == 1))
+            {
+                sprintf(status_message, "%s", "");
+                activity_inprogess = true;
+                sprintf(activity_message, "%s", "");
+                stop_activity = false;
+                file_transfering = true;
+                confirm_transfer_state = -1;
+                selected_action = ACTION_NONE;
+                Actions::ExtractRemoteZips();
+            }
             break;
         case ACTION_CREATE_LOCAL_ZIP:
             sprintf(status_message, "%s", "");
@@ -1765,7 +1848,7 @@ namespace Windows
         case ACTION_RENAME_LOCAL:
             if (gui_mode != GUI_MODE_IME)
             {
-                sprintf(editor_text, "%s", selected_local_file.name);
+                sprintf(editor_text, "%s", selected_local_file.name.c_str());
                 ime_single_field = editor_text;
                 ResetImeCallbacks();
                 ime_field_size = 128;
@@ -1779,7 +1862,7 @@ namespace Windows
         case ACTION_RENAME_REMOTE:
             if (gui_mode != GUI_MODE_IME)
             {
-                sprintf(editor_text, "%s", selected_remote_file.name);
+                sprintf(editor_text, "%s", selected_remote_file.name.c_str());
                 ime_single_field = editor_text;
                 ResetImeCallbacks();
                 ime_field_size = 128;
@@ -1847,6 +1930,7 @@ namespace Windows
                 sprintf(activity_message, "%s", "");
                 stop_activity = false;
                 confirm_transfer_state = -1;
+                selected_action = ACTION_NONE;
                 if (paste_action == ACTION_LOCAL_CUT)
                     Actions::MoveLocalFiles();
                 else if (paste_action == ACTION_LOCAL_COPY)
@@ -1855,7 +1939,6 @@ namespace Windows
                 {
                     activity_inprogess = false;
                 }
-                selected_action = ACTION_NONE;
             }
             break;
         case ACTION_VIEW_LOCAL_IMAGE:
@@ -1881,7 +1964,7 @@ namespace Windows
                 sprintf(status_message, "%s %d", lang_strings[STR_MAX_EDIT_FILE_SIZE_MSG], max_edit_file_size);
             else
             {
-                snprintf(edit_file, 255, "%s", selected_local_file.path);
+                snprintf(edit_file, 255, "%s", selected_local_file.path.c_str());
                 FS::LoadText(&edit_buffer, selected_local_file.path);
                 editor_inprogress = true;
             }
@@ -1893,7 +1976,7 @@ namespace Windows
                 sprintf(status_message, "%s %d", lang_strings[STR_MAX_EDIT_FILE_SIZE_MSG], max_edit_file_size);
             else if (remoteclient != nullptr && remoteclient->Get(TMP_EDITOR_FILE, selected_remote_file.path))
             {
-                snprintf(edit_file, 255, "%s", selected_remote_file.path);
+                snprintf(edit_file, 255, "%s", selected_remote_file.path.c_str());
                 FS::LoadText(&edit_buffer, TMP_EDITOR_FILE);
                 editor_inprogress = true;
             }
@@ -2016,11 +2099,11 @@ namespace Windows
         }
         else if (selected_action == ACTION_RENAME_LOCAL)
         {
-            Actions::RenameLocalFolder(selected_local_file.path, editor_text);
+            Actions::RenameLocalFolder(selected_local_file.path.c_str(), editor_text);
         }
         else if (selected_action == ACTION_RENAME_REMOTE)
         {
-            Actions::RenameRemoteFolder(selected_remote_file.path, editor_text);
+            Actions::RenameRemoteFolder(selected_remote_file.path.c_str(), editor_text);
         }
         else if (selected_action == ACTION_NEW_LOCAL_FILE)
         {
@@ -2041,11 +2124,15 @@ namespace Windows
     void AfterExtractFolderCallback(int ime_result)
     {
         selected_action = ACTION_EXTRACT_LOCAL_ZIP;
+        confirm_transfer_state = 0;
+        dont_prompt_overwrite_cb = dont_prompt_overwrite;
     }
 
     void AfterExtractRemoteFolderCallback(int ime_result)
     {
         selected_action = ACTION_EXTRACT_REMOTE_ZIP;
+        confirm_transfer_state = 0;
+        dont_prompt_overwrite_cb = dont_prompt_overwrite;
     }
 
     void AfterZipFileCallback(int ime_result)

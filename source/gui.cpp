@@ -5,6 +5,8 @@
 #include <switch.h>
 #include "windows.h"
 #include "gui.h"
+#include "config.h"
+#include "lang.h"
 
 bool done = false;
 int gui_mode = GUI_MODE_BROWSER;
@@ -153,21 +155,11 @@ namespace GUI
 		style.Colors[ImGuiCol_PopupBg] = ImVec4( 33.f / 255.f, 46.f / 255.f, 60.f / 255.f, 0.92f );
 	}
 
-	bool Init(FontType fontType)
+	static bool BuildFontAtlas(FontType fontType)
 	{
-		IMGUI_CHECKVERSION();
-		ImGui::CreateContext();
-		ImGuiIO &io = ImGui::GetIO(); (void)io;
+		ImGuiIO &io = ImGui::GetIO();
 		io.Fonts->Clear();
-
-		io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
-
-		if (!GUI::InitEGL(nwindowGetDefault()))
-			return false;
-
-		gladLoadGL();
-
-		ImGui_ImplSwitch_Init("#version 130");
+		io.Fonts->Flags |= ImFontAtlasFlags_NoPowerOfTwoHeight;
 
 		// Load nintendo font
 		PlFontData standard, extended, s_chinese, s_chinese_ext, t_chinese, korean;
@@ -268,10 +260,9 @@ namespace GUI
 			ok = ok && R_SUCCEEDED(plGetSharedFontByType(&korean, PlSharedFontType_KO));
 		}
 
-		IM_ASSERT(ok);
+		if (!ok)
+			return false;
 
-		u8 *px = nullptr;
-		int w = 0, h = 0, bpp = 0;
 		ImFontConfig font_cfg;
 
 		font_cfg.FontDataOwnedByAtlas = false;
@@ -330,11 +321,93 @@ namespace GUI
 			io.Fonts->AddFontFromFileTTF("romfs:/lang/Roboto_ext.ttf", 18.0f, &font_cfg, io.Fonts->GetGlyphRangesGreek());
 		}
 
-		io.Fonts->Flags |= ImFontAtlasFlags_NoPowerOfTwoHeight;
-		io.Fonts->Build();
+		if (!io.Fonts->Build())
+			return false;
+		return true;
+	}
+
+	FontType GetFontTypeForLanguage(void)
+	{
+		bool use_system_language = (language[0] == '\0' || strcasecmp(language, "Default") == 0);
+
+		if (!use_system_language)
+		{
+			if (strcasecmp(language, "Simplified Chinese") == 0)
+				return FONT_TYPE_SIMPLIFIED_CHINESE;
+			if (strcasecmp(language, "Traditional Chinese") == 0)
+				return FONT_TYPE_TRADITIONAL_CHINESE;
+			if (strcasecmp(language, "Korean") == 0)
+				return FONT_TYPE_KOREAN;
+			if (strcasecmp(language, "Japanese") == 0 || strcasecmp(language, "Ryukyuan") == 0)
+				return FONT_TYPE_JAPANESE;
+			if (strcasecmp(language, "Thai") == 0)
+				return FONT_TYPE_THAI;
+			if (strcasecmp(language, "Arabic") == 0)
+				return FONT_TYPE_ARABIC;
+			if (strcasecmp(language, "Vietnamese") == 0)
+				return FONT_TYPE_VIETNAMESE;
+			if (strcasecmp(language, "Greek") == 0)
+				return FONT_TYPE_GREEK;
+			return FONT_TYPE_LATIN;
+		}
+
+		switch (Lang::GetSystemLangIndex())
+		{
+		case SetLanguage_ZHCN:
+		case SetLanguage_ZHHANS:
+			return FONT_TYPE_SIMPLIFIED_CHINESE;
+		case SetLanguage_ZHTW:
+		case SetLanguage_ZHHANT:
+			return FONT_TYPE_TRADITIONAL_CHINESE;
+		case SetLanguage_KO:
+			return FONT_TYPE_KOREAN;
+		case SetLanguage_JA:
+			return FONT_TYPE_JAPANESE;
+		default:
+			return FONT_TYPE_LATIN;
+		}
+	}
+
+	bool Init(FontType fontType)
+	{
+		IMGUI_CHECKVERSION();
+		ImGui::CreateContext();
+		ImGuiIO &io = ImGui::GetIO(); (void)io;
+		io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+
+		if (!GUI::InitEGL(nwindowGetDefault()))
+			return false;
+
+		gladLoadGL();
+
+		ImGui_ImplSwitch_Init("#version 130");
+
+		if (!BuildFontAtlas(fontType))
+			return false;
 
 		GUI::SetDefaultTheme();
 		return true;
+	}
+
+	bool ReloadFonts(void)
+	{
+		if (R_FAILED(plInitialize(PlServiceType_User)))
+			return false;
+
+		ImGui_ImplSwitch_DestroyFontsTexture();
+		bool ok = BuildFontAtlas(GetFontTypeForLanguage());
+		if (!ok)
+		{
+			// Never leave ImGui without a usable atlas, even if the shared
+			// system fonts could not be loaded.
+			ImGuiIO &io = ImGui::GetIO();
+			io.Fonts->Clear();
+			io.Fonts->AddFontDefault();
+			io.Fonts->Build();
+		}
+		ImGui_ImplSwitch_CreateFontsTexture();
+		plExit();
+		return ok;
 	}
 
 	int RenderLoop(void)
@@ -349,10 +422,13 @@ namespace GUI
 
 			if (gui_mode == GUI_MODE_BROWSER)
 			{
-				up = ImGui_ImplSwitch_NewFrame();
+				if (Lang::ApplyPendingReload())
+					GUI::ReloadFonts();
+
+				ImGui_ImplSwitch_NewFrame();
 				ImGui::NewFrame();
 
-				Windows::HandleWindowInput(up);
+				Windows::HandleWindowInput();
 				Windows::MainWindow();
 				Windows::ExecuteActions();
 

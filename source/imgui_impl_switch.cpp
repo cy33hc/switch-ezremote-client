@@ -36,11 +36,7 @@
 #define IMGUI_IMPL_OPENGL_MAY_HAVE_EXTENSIONS
 #endif
 
-#define ANALOG_THRESHOLD 192
-#define BUTTON_LEFT 0x00000010
-#define BUTTON_RIGHT 0x00000020
-#define BUTTON_UP 0x00000040
-#define BUTTON_DOWN 0x00000080
+#define ANALOG_THRESHOLD 8000
 
 // OpenGL Data
 struct ImGui_ImplSwitch_Data
@@ -65,11 +61,6 @@ struct ImGui_ImplSwitch_Data
 
     ImGui_ImplSwitch_Data() { std::memset((void *)this, 0, sizeof(*this)); }
 };
-
-static uint32_t previous_down = 0;
-static int repeat_count = 0;
-static int repeat_delay = 50000000;
-static uint64_t previous_time = 0;
 
 // Backend data stored in io.BackendRendererUserData to allow support for multiple Dear ImGui contexts
 // It is STRONGLY preferred that you use docking branch with multi-viewports (== single Dear ImGui context + multiple windows) instead of multiple Dear ImGui contexts.
@@ -205,7 +196,6 @@ static u64 ImGui_ImplSwitch_UpdateGamepads(void)
 {
     ImGui_ImplSwitch_Data *bd = ImGui_ImplSwitch_GetBackendData();
     ImGuiIO &io = ImGui::GetIO();
-    u64 current_time = armTicksToNs(armGetSystemTick());
     if ((io.ConfigFlags & ImGuiConfigFlags_NavEnableGamepad) == 0)
         return -1;
 
@@ -239,62 +229,23 @@ static u64 ImGui_ImplSwitch_UpdateGamepads(void)
         io.AddMouseButtonEvent(0, true);
     }
 
-    // Simulate analog left & right stick as d-pad
-    uint32_t down = 0;
+    u64 buttons = padGetButtons(&bd->pad);
     if (l_stick.x < -ANALOG_THRESHOLD || r_stick.x < -ANALOG_THRESHOLD)
-        down |= BUTTON_LEFT;
-    else if (l_stick.x > ANALOG_THRESHOLD || r_stick.x > ANALOG_THRESHOLD)
-        down |= BUTTON_RIGHT;
-    else if (l_stick.y > ANALOG_THRESHOLD || r_stick.y > ANALOG_THRESHOLD)
-        down |= BUTTON_UP;
-    else if (l_stick.y < -ANALOG_THRESHOLD || r_stick.y < -ANALOG_THRESHOLD)
-        down |= BUTTON_DOWN;
-
-    uint32_t pressed = down & ~previous_down;
-    if (previous_down == down)
-    {
-        uint64_t delay = 300000000;
-        if (repeat_count > 0)
-            delay = repeat_delay;
-        if (current_time - previous_time > delay)
-        {
-            pressed = down;
-            previous_time = current_time;
-            repeat_count++;
-        }
-    }
-    else
-    {
-        previous_time = current_time;
-        repeat_count = 0;
-    }
-
-    if (pressed & BUTTON_LEFT)
-        io.AddKeyEvent(ImGuiKey_GamepadDpadLeft, true);
-    if (pressed & BUTTON_RIGHT)
-        io.AddKeyEvent(ImGuiKey_GamepadDpadRight, true);
-    if (pressed & BUTTON_UP)
-        io.AddKeyEvent(ImGuiKey_GamepadDpadUp, true);
-    if (pressed & BUTTON_DOWN)
-        io.AddKeyEvent(ImGuiKey_GamepadDpadDown, true);
-    previous_down = down;
+        buttons |= HidNpadButton_Left;
+    if (l_stick.x > ANALOG_THRESHOLD || r_stick.x > ANALOG_THRESHOLD)
+        buttons |= HidNpadButton_Right;
+    if (l_stick.y > ANALOG_THRESHOLD || r_stick.y > ANALOG_THRESHOLD)
+        buttons |= HidNpadButton_Up;
+    if (l_stick.y < -ANALOG_THRESHOLD || r_stick.y < -ANALOG_THRESHOLD)
+        buttons |= HidNpadButton_Down;
 
 // Update gamepad inputs
-#define IM_SATURATE(V) (V < 0.0f ? 0.0f : V > 1.0f ? 1.0f \
-                                                   : V)
-#define MAP_BUTTON(KEY_NO, BUTTON_NO)                                  \
-    {                                                                  \
-        io.AddKeyEvent(KEY_NO, (padGetButtons(&bd->pad) & BUTTON_NO)); \
+#define MAP_BUTTON(KEY_NO, BUTTON_NO)                  \
+    {                                                  \
+        io.AddKeyEvent(KEY_NO, (buttons & BUTTON_NO)); \
     }
-#define MAP_ANALOG(KEY_NO, AXIS_NO, V0, V1)                  \
-    {                                                        \
-        float vn = (float)(AXIS_NO - V0) / (float)(V1 - V0); \
-        vn = IM_SATURATE(vn);                                \
-        io.AddKeyAnalogEvent(KEY_NO, vn > 0.1f, vn);         \
-    }
-    const int thumb_dead_zone = 8000; // SDL_gamecontroller.h suggests using this value.
-    MAP_BUTTON(ImGuiKey_GamepadStart, HidNpadButton_A);
-    MAP_BUTTON(ImGuiKey_GamepadBack, HidNpadButton_B);
+    MAP_BUTTON(ImGuiKey_GamepadStart, HidNpadButton_Plus);
+    MAP_BUTTON(ImGuiKey_GamepadBack, HidNpadButton_Minus);
     MAP_BUTTON(ImGuiKey_GamepadFaceDown, HidNpadButton_A);
     MAP_BUTTON(ImGuiKey_GamepadFaceRight, HidNpadButton_B);
     MAP_BUTTON(ImGuiKey_A, HidNpadButton_Y);
@@ -307,15 +258,7 @@ static u64 ImGui_ImplSwitch_UpdateGamepads(void)
     MAP_BUTTON(ImGuiKey_GamepadR1, HidNpadButton_R);
     MAP_BUTTON(ImGuiKey_GamepadL2, HidNpadButton_ZL);
     MAP_BUTTON(ImGuiKey_GamepadR3, HidNpadButton_ZR);
-
-    //Disabled to matching the Switch's default of allowing both sticks to work for menu navigate.
-    //This is an accessibility feature that allows one hand navigation 
-    //MAP_BUTTON(ImGuiKey_GamepadLStickLeft, HidNpadButton_StickRLeft);   //Unused in ezRemote Client
-    //MAP_BUTTON(ImGuiKey_GamepadLStickRight, HidNpadButton_StickRRight); //Unused in ezRemote Client
-    //MAP_BUTTON(ImGuiKey_GamepadLStickUp, HidNpadButton_StickRUp);       //Unused in ezRemote Client
-    //MAP_BUTTON(ImGuiKey_GamepadLStickDown, HidNpadButton_StickRDown);   //Unused in ezRemote Client
 #undef MAP_BUTTON
-#undef MAP_ANALOG
 
     return padGetButtonsDown(&bd->pad);
 }

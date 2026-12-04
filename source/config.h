@@ -48,7 +48,7 @@ struct RemoteSettings
     char site_name[32];
     char server[256];
     char username[33];
-    char password[128];
+    char password[512];
     char http_server_type[24];
     ClientType type;
 };

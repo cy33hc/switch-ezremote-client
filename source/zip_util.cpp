@@ -320,7 +320,7 @@ namespace ZipUtil
         FS::Close(fd);
     }
 
-    void extract(struct archive *a, struct archive_entry *e, const std::string &base_dir)
+    void extract(struct archive *a, struct archive_entry *e, const std::string &base_dir, ExtractOverwriteCallback overwrite_cb)
     {
         char *pathname, *realpathname;
         mode_t filetype;
@@ -359,6 +359,18 @@ namespace ZipUtil
             extract_dir(a, e, realpathname);
         else
         {
+            struct stat sb;
+            if (overwrite_cb != nullptr && lstat(realpathname, &sb) == 0)
+            {
+                if (!overwrite_cb(realpathname))
+                {
+                    archive_read_data_skip(a);
+                    free(realpathname);
+                    free(pathname);
+                    return;
+                }
+            }
+
             snprintf(activity_message, 255, "%s: %s", lang_strings[STR_EXTRACTING], pathname);
             bytes_transfered = 0;
             prev_tick = Util::GetTick();
@@ -475,7 +487,7 @@ namespace ZipUtil
      * Main loop: open the zipfile, iterate over its contents and decide what
      * to do with each entry.
      */
-    int Extract(const DirEntry &file, const std::string &basepath, RemoteClient *client)
+    int Extract(const DirEntry &file, const std::string &basepath, RemoteClient *client, ExtractOverwriteCallback overwrite_cb)
     {
         struct archive *a;
         struct archive_entry *e;
@@ -493,7 +505,7 @@ namespace ZipUtil
 
         if (client == nullptr)
         {
-            ret = archive_read_open_filename(a, file.path, ARCHIVE_TRANSFER_SIZE);
+            ret = archive_read_open_filename(a, file.path.c_str(), ARCHIVE_TRANSFER_SIZE);
             if (ret < ARCHIVE_OK)
             {
                 sprintf(status_message, "%s", "archive_read_open_filename failed");
@@ -540,7 +552,7 @@ namespace ZipUtil
             if (ret == ARCHIVE_EOF)
                 break;
 
-            extract(a, e, basepath);
+            extract(a, e, basepath, overwrite_cb);
         }
 
         archive_read_free(a);

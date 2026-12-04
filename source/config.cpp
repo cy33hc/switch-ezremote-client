@@ -5,11 +5,16 @@
 #include "config.h"
 #include "fs.h"
 #include "lang.h"
+#include "base64.h"
 
 extern "C"
 {
+#include "crypt.h"
 #include "inifile.h"
 }
+
+unsigned char cipher_key[32] = {'s', '5', 'v', '8', 'y', '/', 'B', '?', 'E', '(', 'H', '+', 'M', 'b', 'Q', 'e', 'T', 'h', 'W', 'm', 'Z', 'q', '4', 't', '7', 'w', '9', 'z', '$', 'C', '&', 'F'};
+unsigned char cipher_iv[16] = {'Y', 'p', '3', 's', '6', 'v', '9', 'y', '$', 'B', '&', 'E', ')', 'H', '@', 'M'};
 
 bool swap_xo;
 char local_directory[255];
@@ -30,6 +35,31 @@ std::vector<std::string> langs;
 
 namespace CONFIG
 {
+    static int Encrypt(const std::string &text, std::string &encrypt_text)
+    {
+        std::vector<unsigned char> tmp_encrypt_text(text.length() + 16);
+        int encrypt_text_len = 0;
+        int ret = openssl_encrypt((unsigned char *)text.c_str(), text.length(), cipher_key, cipher_iv, tmp_encrypt_text.data(), &encrypt_text_len);
+        if (ret == 0)
+            return 0;
+        return Base64::Encode(std::string((const char *)tmp_encrypt_text.data(), encrypt_text_len), encrypt_text);
+    }
+
+    static int Decrypt(const std::string &text, std::string &decrypt_text)
+    {
+        std::string tmp_decode_text;
+        if (Base64::Decode(text, tmp_decode_text) == 0)
+            return 0;
+
+        std::vector<unsigned char> tmp_decrypt_text(tmp_decode_text.length() + 1);
+        int decrypt_text_len = 0;
+        int ret = openssl_decrypt((unsigned char *)tmp_decode_text.data(), tmp_decode_text.length(), cipher_key, cipher_iv, tmp_decrypt_text.data(), &decrypt_text_len);
+        if (ret == 0)
+            return 0;
+
+        decrypt_text.assign((const char *)tmp_decrypt_text.data(), decrypt_text_len);
+        return 1;
+    }
 
     void LoadConfig()
     {
@@ -44,7 +74,7 @@ namespace CONFIG
         text_file_extensions = { ".txt", ".ini", ".log", ".json", ".xml", ".html", ".xhtml", ".conf", ".config" };
         image_file_extensions = { ".gif", ".bmp", ".jpg", ".jpeg", ".png", ".webp" };
         langs = { "Default", "Arabic", "Catalan", "Croatian", "Dutch", "English", "Euskera", "French", "Galego", "German", "Greek", 
-                  "Hungarian", "Indonesian", "Italiano", "Japanese", "Korean", "Polish", "Portuguese_BR", "Russian", "Romanian", "Ryukyuan", "Spanish", "Turkish",
+                  "Hungarian", "Indonesian", "Italiano", "Japanese", "Korean", "Norwegian", "Polish", "Portuguese_BR", "Russian", "Romanian", "Ryukyuan", "Spanish", "Turkish",
                   "Simplified Chinese", "Traditional Chinese", "Thai", "Ukrainian","Vietnamese"};
 
         OpenIniFile(CONFIG_INI_FILE);
@@ -76,8 +106,22 @@ namespace CONFIG
             sprintf(setting.username, "%s", ReadString(sites[i].c_str(), CONFIG_REMOTE_SERVER_USER, ""));
             WriteString(sites[i].c_str(), CONFIG_REMOTE_SERVER_USER, setting.username);
 
-            sprintf(setting.password, "%s", ReadString(sites[i].c_str(), CONFIG_REMOTE_SERVER_PASSWORD, ""));
-            WriteString(sites[i].c_str(), CONFIG_REMOTE_SERVER_PASSWORD, setting.password);
+            std::string stored_password = ReadString(sites[i].c_str(), CONFIG_REMOTE_SERVER_PASSWORD, "");
+            std::string decrypted_password;
+            std::string encrypted_password;
+            if (!stored_password.empty())
+            {
+                if (Decrypt(stored_password, decrypted_password) == 0)
+                    decrypted_password = stored_password;
+                snprintf(setting.password, sizeof(setting.password), "%s", decrypted_password.c_str());
+                if (Encrypt(setting.password, encrypted_password) == 0)
+                    encrypted_password = setting.password;
+            }
+            else
+            {
+                setting.password[0] = '\0';
+            }
+            WriteString(sites[i].c_str(), CONFIG_REMOTE_SERVER_PASSWORD, encrypted_password.c_str());
 
             sprintf(setting.http_server_type, "%s", ReadString(sites[i].c_str(), CONFIG_REMOTE_HTTP_SERVER_TYPE, HTTP_SERVER_APACHE));
             WriteString(sites[i].c_str(), CONFIG_REMOTE_HTTP_SERVER_TYPE, setting.http_server_type);
@@ -99,9 +143,20 @@ namespace CONFIG
     {
         OpenIniFile(CONFIG_INI_FILE);
 
+        std::string encrypted_password;
+        if (strlen(remote_settings->password) > 0)
+        {
+            if (Encrypt(remote_settings->password, encrypted_password) == 0)
+                encrypted_password = remote_settings->password;
+        }
+        else
+        {
+            encrypted_password = remote_settings->password;
+        }
+
         WriteString(last_site, CONFIG_REMOTE_SERVER, remote_settings->server);
         WriteString(last_site, CONFIG_REMOTE_SERVER_USER, remote_settings->username);
-        WriteString(last_site, CONFIG_REMOTE_SERVER_PASSWORD, remote_settings->password);
+        WriteString(last_site, CONFIG_REMOTE_SERVER_PASSWORD, encrypted_password.c_str());
         WriteString(last_site, CONFIG_REMOTE_HTTP_SERVER_TYPE, remote_settings->http_server_type);
         WriteString(CONFIG_GLOBAL, CONFIG_LAST_SITE, last_site);
         WriteIniFile(CONFIG_INI_FILE);
@@ -116,6 +171,8 @@ namespace CONFIG
 
         WriteIniFile(CONFIG_INI_FILE);
         CloseIniFile();
+
+        Lang::SyncRequest();
     }
 
     void SetClientType(RemoteSettings *setting)

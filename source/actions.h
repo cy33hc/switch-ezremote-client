@@ -8,6 +8,11 @@
 #define CONFIRM_WAIT 0
 #define CONFIRM_YES 1
 #define CONFIRM_NO 2
+#define CONFIRM_ALL 3
+#define CONFIRM_CANCEL 4
+
+#define CONFIRM_KIND_YESNO 0
+#define CONFIRM_KIND_OVERWRITE 1
 
 enum ACTIONS
 {
@@ -75,8 +80,8 @@ namespace Actions
     void HandleRefreshRemoteFiles();
     void CreateNewLocalFolder(char *new_folder);
     void CreateNewRemoteFolder(char *new_folder);
-    void RenameLocalFolder(char *old_path, char *new_path);
-    void RenameRemoteFolder(char *old_path, char *new_path);
+    void RenameLocalFolder(const char *old_path, const char *new_path);
+    void RenameRemoteFolder(const char *old_path, const char *new_path);
     void DeleteSelectedLocalFilesThread(void *argp);
     void DeleteSelectedLocalFiles();
     void DeleteSelectedRemotesFilesThread(void *argp);
