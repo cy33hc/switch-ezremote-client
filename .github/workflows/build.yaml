@@ -26,17 +26,17 @@ jobs:
 
     - name: Build and install dependencies
       run: |
-        git clone --depth 1 -b OpenSSL_1_1_1-switch https://github.com/cy33hc/ps4-openssl/ /tmp/openssl \
-        cd /tmp/openssl \
-        ./Configure switch-cross --prefix=/opt/devkitpro/portlibs/switch \
-        make -j$(nproc) build_libs \
-        make install_dev \
+        git clone --depth 1 -b OpenSSL_1_1_1-switch https://github.com/cy33hc/ps4-openssl/ /tmp/openssl
+        cd /tmp/openssl
+        ./Configure switch-cross --prefix=/opt/devkitpro/portlibs/switch
+        make -j$(nproc) build_libs
+        make install_dev
         rm -rf /tmp/openssl
 
         git clone --depth 1 -b patch/3.7 https://github.com/libarchive/libarchive /tmp/libarchive
         curl -fsSL https://github.com/devkitPro/pacman-packages/raw/refs/heads/master/switch/libarchive/libarchive-3.7.2.patch \
           | sed '/^diff --git a\/libarchive_fe\//,$d' \
-          | patch -d /tmp/libarchive -p1arch
+          | patch -d /tmp/libarchive -p1
         /opt/devkitpro/portlibs/switch/bin/aarch64-none-elf-cmake \
           -S /tmp/libarchive \
           -B /tmp/libarchive/build \
