@@ -1107,6 +1107,34 @@ namespace Actions
         return 1;
     }
 
+    static bool LocalPathExists(const std::string &path)
+    {
+        return FS::FileExists(path.c_str()) || FS::FolderExists(path.c_str());
+    }
+
+    // Copying an item into its own directory must not overwrite the source.
+    // Like the ps4 client, create "name (2).ext", "name (3).ext", ...
+    static std::string UniqueLocalName(const std::string &dir, const std::string &name)
+    {
+        std::string sep = FS::hasEndSlash(dir.c_str()) ? "" : "/";
+        if (!LocalPathExists(dir + sep + name))
+            return name;
+
+        size_t dot = name.find_last_of('.');
+        std::string base = (dot == std::string::npos || dot == 0) ? name : name.substr(0, dot);
+        std::string ext = (dot == std::string::npos || dot == 0) ? "" : name.substr(dot);
+
+        for (int index = 2; index < 10000; index++)
+        {
+            char candidate[512];
+            snprintf(candidate, sizeof(candidate), "%s (%d)%s", base.c_str(), index, ext.c_str());
+            if (!LocalPathExists(dir + sep + candidate))
+                return std::string(candidate);
+        }
+
+        return name;
+    }
+
     void MoveLocalFilesThread(void *argp)
     {
         SnapshotOverwriteType();
@@ -1170,19 +1198,26 @@ namespace Actions
             if (stop_activity)
                 break;
 
-            if (it->directory == local_directory)
-                continue;
+            bool same_folder = (it->directory == local_directory);
+            std::string dest_name = it->name;
+            if (same_folder)
+                dest_name = UniqueLocalName(local_directory, it->name);
+
+            std::string new_path = std::string(local_directory) +
+                                   (FS::hasEndSlash(local_directory) ? "" : "/") + dest_name;
 
             if (it->isDir)
             {
-                if (std::string(local_directory).compare(0, it->path.size(), it->path) == 0)
+                if (!same_folder && std::string(local_directory).compare(0, it->path.size(), it->path) == 0)
                 {
                     snprintf(status_message, 1023, "%s", lang_strings[STR_CANT_COPY_TO_SUBDIR_MSG]);
                     continue;
                 }
-                char new_dir[512];
-                sprintf(new_dir, "%s%s%s", local_directory, FS::hasEndSlash(local_directory) ? "" : "/", it->name.c_str());
-                CopyOrMove(*it, new_dir, true);
+                CopyOrMove(*it, new_path.c_str(), true);
+            }
+            else if (same_folder)
+            {
+                CopyOrMoveLocalFile(it->path.c_str(), new_path.c_str(), true);
             }
             else
             {
