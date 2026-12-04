@@ -12,7 +12,6 @@
 #include "ime_dialog.h"
 #include "IconsFontAwesome6.h"
 #include "textures.h"
-#include "imgui_internal.h"
 
 extern "C"
 {
@@ -64,7 +63,6 @@ bool stop_activity = false;
 bool file_transfering = false;
 bool set_focus_to_local = false;
 bool set_focus_to_remote = false;
-bool focus_connect_button = false;
 bool set_focus_to_connect = false;
 char extract_zip_folder[256];
 char zip_file_path[384];
@@ -262,7 +260,6 @@ namespace Windows
 
         if (paused || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
         {
-            focus_connect_button = false;
             set_focus_to_connect = false;
         }
 
@@ -276,18 +273,16 @@ namespace Windows
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 4);
         bool is_connected = remoteclient != nullptr && remoteclient->IsConnected();
 
+        if (ImGui::IsWindowAppearing() || set_focus_to_connect)
+        {
+            ImGui::SetKeyboardFocusHere();
+            set_focus_to_connect = false;
+        }
+
         sprintf(id, "%s###connectbutton", is_connected ? lang_strings[STR_DISCONNECT] : lang_strings[STR_CONNECT]);
         if (ImGui::Button(id, ImVec2(140, 0)))
         {
             selected_action = is_connected ? ACTION_DISCONNECT : ACTION_CONNECT;
-        }
-        if (ImGui::IsWindowAppearing() || focus_connect_button || set_focus_to_connect)
-        {
-            ImGui::SetWindowFocus();
-            SetNavFocusHere();
-            GImGui->NavDisableHighlight = false;
-            focus_connect_button = false;
-            set_focus_to_connect = false;
         }
         if (ImGui::IsItemHovered())
         {
@@ -1729,7 +1724,7 @@ namespace Windows
             bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
             if (!paused && !popup_open && browser_was_selected && !browser_selected)
             {
-                focus_connect_button = true;
+                set_focus_to_connect = true;
             }
             browser_was_selected = browser_selected;
         }
