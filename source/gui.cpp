@@ -428,7 +428,7 @@ namespace GUI
 				ImGui_ImplSwitch_NewFrame();
 				ImGui::NewFrame();
 
-				Windows::HandleWindowInput(up);
+				Windows::HandleWindowInput();
 				Windows::MainWindow();
 				Windows::ExecuteActions();
 
