@@ -21,7 +21,6 @@ extern "C"
 #define MAX_IMAGE_WIDTH 1280
 #define MAX_IMAGE_HEIGHT 720
 
-static u64 pad_prev;
 bool paused = false;
 int view_mode;
 static float scroll_direction = 0.0f;
@@ -121,12 +120,12 @@ namespace Windows
         Actions::RefreshLocalFiles(false);
     }
 
-    void HandleWindowInput(u64 pad)
+    void HandleWindowInput()
     {
         ImGuiIO &io = ImGui::GetIO();
         (void)io;
 
-        if ((pad_prev & HidNpadButton_Y) && !(pad & HidNpadButton_Y) && !paused)
+        if (ImGui::IsKeyPressed(ImGuiKey_A) && !paused)
         {
             if (selected_browser & LOCAL_BROWSER && selected_local_file.name != "..")
             {
@@ -154,22 +153,20 @@ namespace Windows
             }
         }
 
-        if ((pad_prev & HidNpadButton_R) && !(pad & HidNpadButton_R) && !paused)
+        if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1) && !paused)
         {
             set_focus_to_remote = true;
         }
 
-        if ((pad_prev & HidNpadButton_L) && !(pad & HidNpadButton_L) && !paused)
+        if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1) && !paused)
         {
             set_focus_to_local = true;
         }
 
-        if ((pad_prev & HidNpadButton_Plus) && !(pad & HidNpadButton_Plus) && !paused)
+        if (ImGui::IsKeyPressed(ImGuiKey_GamepadStart) && !paused)
         {
             selected_action = ACTION_DISCONNECT_AND_EXIT;
         }
-
-        pad_prev = pad;
     }
 
     void SetModalMode(bool modal)

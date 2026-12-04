@@ -425,7 +425,7 @@ namespace GUI
 				if (Lang::ApplyPendingReload())
 					GUI::ReloadFonts();
 
-				up = ImGui_ImplSwitch_NewFrame();
+				ImGui_ImplSwitch_NewFrame();
 				ImGui::NewFrame();
 
 				Windows::HandleWindowInput(up);

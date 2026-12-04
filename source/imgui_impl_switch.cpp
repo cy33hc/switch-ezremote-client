@@ -244,8 +244,8 @@ static u64 ImGui_ImplSwitch_UpdateGamepads(void)
     {                                                  \
         io.AddKeyEvent(KEY_NO, (buttons & BUTTON_NO)); \
     }
-    MAP_BUTTON(ImGuiKey_GamepadStart, HidNpadButton_A);
-    MAP_BUTTON(ImGuiKey_GamepadBack, HidNpadButton_B);
+    MAP_BUTTON(ImGuiKey_GamepadStart, HidNpadButton_Plus);
+    MAP_BUTTON(ImGuiKey_GamepadBack, HidNpadButton_Minus);
     MAP_BUTTON(ImGuiKey_GamepadFaceDown, HidNpadButton_A);
     MAP_BUTTON(ImGuiKey_GamepadFaceRight, HidNpadButton_B);
     MAP_BUTTON(ImGuiKey_A, HidNpadButton_Y);

@@ -192,7 +192,7 @@ namespace Windows
     }
 
     void Init();
-    void HandleWindowInput(u64 pad);
+    void HandleWindowInput();
     void MainWindow();
     void HandleImeInput();
     void ExecuteActions();
