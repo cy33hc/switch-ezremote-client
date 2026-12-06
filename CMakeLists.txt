@@ -47,6 +47,7 @@ add_executable(${TARGET}
   source/gui.cpp
   source/windows.cpp
   source/config.cpp
+  source/remote_pool.cpp
   source/ime_dialog.cpp
   source/zip_util.cpp
   source/imgui_impl_switch.cpp
