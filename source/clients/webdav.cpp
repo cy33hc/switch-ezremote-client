@@ -1,6 +1,8 @@
 #include <fstream>
 #include <regex>
+#include <curl/curl.h>
 #include "common.h"
+#include "config.h"
 #include "clients/remote_client.h"
 #include "clients/webdav.h"
 #include "pugixml/pugiext.hpp"
@@ -20,6 +22,8 @@ std::string WebDAVClient::GetHttpUrl(std::string url)
 
 int WebDAVClient::Connect(const std::string &host, const std::string &user, const std::string &pass)
 {
+    username_ = user;
+    password_ = pass;
     std::string url = GetHttpUrl(host);
     return BaseClient::Connect(url, user, pass);
 }
@@ -171,9 +175,117 @@ std::vector<DirEntry> WebDAVClient::ListDir(const std::string &path)
     return out;
 }
 
+static size_t WebDAVPatchRead(void *ptr, size_t size, size_t nmemb, void *userdata)
+{
+    return fread(ptr, size, nmemb, (FILE *)userdata);
+}
+
+static int WebDAVPatchProgress(void *clientp, curl_off_t dltotal, curl_off_t dlnow,
+                               curl_off_t ultotal, curl_off_t ulnow)
+{
+    uint64_t *start = (uint64_t *)clientp;
+    bytes_transfered = *start + (uint64_t)ulnow;
+    return 0;
+}
+
+int WebDAVClient::PatchUpload(const std::string &inputfile, const std::string &path, uint64_t offset)
+{
+    int64_t total_size = FS::GetSize(inputfile);
+    if (total_size < 0 || offset > (uint64_t)total_size)
+    {
+        snprintf(this->response, sizeof(this->response), "%s", lang_strings[STR_FAIL_UPLOAD_MSG]);
+        return 0;
+    }
+
+    FILE *fp = fopen(inputfile.c_str(), "rb");
+    if (fp == nullptr)
+    {
+        snprintf(this->response, sizeof(this->response), "%s", lang_strings[STR_FAIL_UPLOAD_MSG]);
+        return 0;
+    }
+
+    if (fseek(fp, offset, SEEK_SET) != 0)
+    {
+        fclose(fp);
+        snprintf(this->response, sizeof(this->response), "%s", lang_strings[STR_FAIL_UPLOAD_MSG]);
+        return 0;
+    }
+
+    CURL *curl = curl_easy_init();
+    if (curl == nullptr)
+    {
+        fclose(fp);
+        snprintf(this->response, sizeof(this->response), "%s", lang_strings[STR_FAIL_UPLOAD_MSG]);
+        return 0;
+    }
+
+    std::string encoded_url = this->host_url + CHTTPClient::EncodeUrl(GetFullPath(path));
+    char range_header[128];
+    snprintf(range_header, sizeof(range_header), "Content-Range: bytes %llu-%llu/%llu",
+             (unsigned long long)offset, (unsigned long long)(total_size - 1), (unsigned long long)total_size);
+
+    struct curl_slist *headers = nullptr;
+    headers = curl_slist_append(headers, range_header);
+    headers = curl_slist_append(headers, "Content-Type: application/octet-stream");
+    headers = curl_slist_append(headers, "Expect:");
+
+    bytes_transfered = offset;
+    prev_tick = Util::GetTick();
+
+    curl_easy_setopt(curl, CURLOPT_URL, encoded_url.c_str());
+    curl_easy_setopt(curl, CURLOPT_UPLOAD, 1L);
+    curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "PATCH");
+    curl_easy_setopt(curl, CURLOPT_READFUNCTION, WebDAVPatchRead);
+    curl_easy_setopt(curl, CURLOPT_READDATA, fp);
+    curl_easy_setopt(curl, CURLOPT_INFILESIZE_LARGE, (curl_off_t)(total_size - offset));
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, WebDAVPatchProgress);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &offset);
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 30L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+    curl_easy_setopt(curl, CURLOPT_CAINFO, CACERT_FILE);
+    if (!username_.empty())
+    {
+        curl_easy_setopt(curl, CURLOPT_USERNAME, username_.c_str());
+        curl_easy_setopt(curl, CURLOPT_PASSWORD, password_.c_str());
+    }
+
+    CURLcode result = curl_easy_perform(curl);
+    long status = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+
+    int ret = 0;
+    if (result == CURLE_OK && HTTP_SUCCESS(status))
+    {
+        bytes_transfered = total_size;
+        ret = 1;
+    }
+    else if (status == 400 || status == 405 || status == 409 || status == 415 || status == 501)
+    {
+        // Server does not implement partial PATCH uploads.
+        snprintf(this->response, sizeof(this->response), "%ld - %s", status, lang_strings[STR_UNSUPPORTED_OPERATION_MSG]);
+        ret = -1;
+    }
+    else
+    {
+        snprintf(this->response, sizeof(this->response), "%ld - %s", status, lang_strings[STR_FAIL_UPLOAD_MSG]);
+    }
+
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+    fclose(fp);
+    return ret;
+}
+
 int WebDAVClient::Put(const std::string &inputfile, const std::string &path, uint64_t offset)
 {
-    size_t bytes_remaining = FS::GetSize(inputfile);
+    if (offset > 0)
+        return PatchUpload(inputfile, path, offset);
+
     bytes_transfered = 0;
     prev_tick = Util::GetTick();
 

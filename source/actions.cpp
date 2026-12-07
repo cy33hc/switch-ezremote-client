@@ -489,6 +489,12 @@ namespace Actions
                 prev_tick = Util::GetTick();
                 sprintf(activity_message, "%s %s\n", lang_strings[STR_UPLOADING], src);
                 int ret = client->Put(src, part, offset);
+                if (ret < 0)
+                {
+                    // The client rejected resuming (e.g. WebDAV PATCH is not
+                    // supported). Do not retry the same unsupported operation.
+                    return 0;
+                }
 
                 int64_t after = -1;
                 bool after_ok = client->Size(part, &after) && after >= 0;

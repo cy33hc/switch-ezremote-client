@@ -26,6 +26,9 @@ public:
 
 private:
     bool PropFind(const std::string &path, int depth, CHTTPClient::HttpResponse &res);
+    int PatchUpload(const std::string &inputfile, const std::string &path, uint64_t offset);
+    std::string username_;
+    std::string password_;
 };
 
 #endif
