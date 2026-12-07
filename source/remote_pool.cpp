@@ -13,9 +13,11 @@ namespace
     std::mutex pool_mutex;
     std::map<std::string, std::vector<RemoteClient *>> pool_idle;
     std::map<RemoteClient *, std::string> pool_key;
+    std::map<RemoteClient *, std::chrono::steady_clock::time_point> pool_idle_since;
 
     const size_t POOL_MAX_PER_SITE = 6;
     const int POOL_MAX_CHECKED_OUT = 8;
+    const std::chrono::seconds POOL_IDLE_TIMEOUT(60);
     std::condition_variable pool_cv;
     std::map<std::string, int> pool_checked_out;
 
@@ -73,6 +75,7 @@ namespace RemotePool
         while (true)
         {
             RemoteClient *candidate = nullptr;
+            std::chrono::steady_clock::time_point idle_since;
             {
                 std::lock_guard<std::mutex> lock(pool_mutex);
                 std::vector<RemoteClient *> &idle = pool_idle[key];
@@ -80,14 +83,28 @@ namespace RemotePool
                 {
                     candidate = idle.back();
                     idle.pop_back();
+
+                    std::map<RemoteClient *, std::chrono::steady_clock::time_point>::iterator it =
+                        pool_idle_since.find(candidate);
+                    if (it != pool_idle_since.end())
+                    {
+                        idle_since = it->second;
+                        pool_idle_since.erase(it);
+                    }
                 }
             }
 
             if (candidate == nullptr)
                 break;
 
-            // The server may have dropped the session while it was idle.
-            if (candidate->IsConnected())
+            bool usable = candidate->IsConnected();
+            if (usable && std::chrono::steady_clock::now() - idle_since >= POOL_IDLE_TIMEOUT)
+            {
+                // The server may have dropped the session while it was idle.
+                usable = candidate->Ping();
+            }
+
+            if (usable)
                 return candidate;
 
             candidate->Quit();
@@ -137,6 +154,7 @@ namespace RemotePool
             if (idle.size() < POOL_MAX_PER_SITE)
             {
                 idle.push_back(client);
+                pool_idle_since[client] = std::chrono::steady_clock::now();
                 pooled = true;
             }
         }
@@ -147,6 +165,7 @@ namespace RemotePool
             delete client;
             std::lock_guard<std::mutex> lock(pool_mutex);
             pool_key.erase(client);
+            pool_idle_since.erase(client);
         }
 
         std::lock_guard<std::mutex> lock(pool_mutex);
@@ -179,7 +198,10 @@ namespace RemotePool
             pool_idle.erase(key);
 
             for (size_t i = 0; i < closing.size(); i++)
+            {
                 pool_key.erase(closing[i]);
+                pool_idle_since.erase(closing[i]);
+            }
         }
 
         for (size_t i = 0; i < closing.size(); i++)
@@ -196,6 +218,7 @@ namespace RemotePool
             std::lock_guard<std::mutex> lock(pool_mutex);
             idle.swap(pool_idle);
             pool_key.clear();
+            pool_idle_since.clear();
             // Active workers still hold their clients, but they belong to the
             // session being closed and will be deleted when released. Their
             // release will not decrement these counters anymore, so reset them
