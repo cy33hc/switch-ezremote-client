@@ -462,64 +462,6 @@ namespace Actions
         return 0;
     }
 
-    // Uploads through "<dest>.part" and resumes from the remote temporary
-    // file's current size when the client supports offset writes. The partial
-    // remote file is kept on failure.
-    static int UploadFileResumable(const char *src, const char *dest, uint64_t total_size)
-    {
-        RemoteClient *client = RemotePool::CurrentClient();
-        std::string part = PartialPath(dest);
-        int attempts = transfer_retries + 1;
-
-        for (int attempt = 0; attempt < attempts; attempt++)
-        {
-            if (stop_activity)
-                return 0;
-
-            int64_t remote_size = -1;
-            uint64_t offset = (client->Size(part, &remote_size) && remote_size >= 0) ? (uint64_t)remote_size : 0;
-            if (offset > total_size)
-            {
-                client->Delete(part);
-                offset = 0;
-            }
-
-            if (offset < total_size)
-            {
-                prev_tick = Util::GetTick();
-                sprintf(activity_message, "%s %s\n", lang_strings[STR_UPLOADING], src);
-                int ret = client->Put(src, part, offset);
-
-                int64_t after = -1;
-                bool after_ok = client->Size(part, &after) && after >= 0;
-                if ((after_ok && (uint64_t)after == total_size) || (ret && !after_ok))
-                    offset = total_size;
-            }
-
-            if (offset == total_size)
-            {
-                if (client->Rename(part, dest))
-                    return 1;
-                // Some servers refuse to replace an existing destination.
-                // Only remove it when the rename actually needs that.
-                if (client->FileExists(dest))
-                {
-                    client->Delete(dest);
-                    if (client->Rename(part, dest))
-                        return 1;
-                }
-            }
-
-            if (stop_activity)
-                return 0;
-
-            if (attempt + 1 < attempts)
-                svcSleepThread(1000000000ull);
-        }
-
-        return 0;
-    }
-
     int UploadFile(const char *src, const char *dest)
     {
         int ret;
@@ -549,10 +491,6 @@ namespace Actions
         {
             prev_tick = Util::GetTick();
             sprintf(activity_message, "%s %s\n", lang_strings[STR_UPLOADING], src);
-
-            int64_t local_size = FS::GetSize(src);
-            if (local_size > (int64_t)resume_file_size)
-                return UploadFileResumable(src, dest, (uint64_t)local_size);
 
             return RemotePool::CurrentClient()->Put(src, dest);
         }

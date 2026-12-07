@@ -314,12 +314,12 @@ int SmbClient::Put(const std::string &inputfile, const std::string &ppath, uint6
 	path = Util::Trim(path, "/");
 
 	int64_t local_size = FS::GetSize(inputfile);
-	if (local_size < 0 || offset > (uint64_t)local_size)
+	if (local_size < 0)
 	{
 		snprintf(response, 1023, "%s", lang_strings[STR_FAILED]);
 		return 0;
 	}
-	bytes_to_download = local_size - offset;
+	bytes_to_download = local_size;
 
 	FILE* in = FS::OpenRead(inputfile);
 	if (in == NULL)
@@ -328,22 +328,13 @@ int SmbClient::Put(const std::string &inputfile, const std::string &ppath, uint6
 		return 0;
 	}
 
-	if (offset > 0)
-		FS::Seek(in, offset);
-
-	int flags = O_WRONLY | O_CREAT;
-	if (offset == 0)
-		flags |= O_TRUNC;
-	struct smb2fh* out = smb2_open(smb2, path.c_str(), flags);
+	struct smb2fh* out = smb2_open(smb2, path.c_str(), O_WRONLY | O_CREAT | O_TRUNC);
 	if (out == NULL)
 	{
 		snprintf(response, 1023, "%s", smb2_get_error(smb2));
 		FS::Close(in);
 		return 0;
 	}
-
-	if (offset > 0)
-		smb2_lseek(smb2, out, offset, SEEK_SET, NULL);
 
 	uint8_t* buff = (uint8_t*)malloc(max_write_size);
 	int count = 0;
