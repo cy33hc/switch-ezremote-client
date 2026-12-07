@@ -42,14 +42,14 @@ public:
 	int Head(const std::string &path, void *buffer, uint16_t len);
 	ClientType clientType();
 	uint32_t SupportedActions();
+	bool SupportsRange(const std::string &path);
+	bool SupportsResumeUpload(const std::string &path);
 
 private:
 	int _Rmdir(const std::string &path);
 	struct smb2_context *smb2;
 	char response[1024];
 	bool connected = false;
-	uint32_t max_read_size = 0;
-	uint32_t max_write_size = 0;
 };
 
 #endif

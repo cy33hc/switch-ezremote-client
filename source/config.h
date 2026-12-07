@@ -43,7 +43,7 @@
 #define CONFIG_LANGUAGE "language"
 #define CONFIG_RESUME_FILE_SIZE "resume_file_size"
 #define CONFIG_TRANSFER_RETRIES "transfer_retries"
-#define DEFAULT_RESUME_FILE_SIZE (1024 * 1024)
+#define DEFAULT_RESUME_FILE_SIZE (100 * 1024 * 1024)
 #define DEFAULT_TRANSFER_RETRIES 3
 #define MAX_EDIT_FILE_SIZE 32768
 

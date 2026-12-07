@@ -419,6 +419,23 @@ namespace Actions
         return path + ".part";
     }
 
+    static void SetRetryMessage(int retry, int total_retries)
+    {
+        snprintf(retry_message, 256, "%s (%d/%d)", lang_strings[STR_RETRYING], retry, total_retries);
+    }
+
+    static void SetResumeMessage(uint64_t downloaded)
+    {
+        if (downloaded >= 1024ull * 1024ull * 1024ull)
+            snprintf(retry_message, 256, "%s (%.2f GB)", lang_strings[STR_RESUMING_DOWNLOAD], downloaded / (1024.0 * 1024.0 * 1024.0));
+        else if (downloaded >= 1024ull * 1024ull)
+            snprintf(retry_message, 256, "%s (%.2f MB)", lang_strings[STR_RESUMING_DOWNLOAD], downloaded / (1024.0 * 1024.0));
+        else if (downloaded >= 1024ull)
+            snprintf(retry_message, 256, "%s (%.2f KB)", lang_strings[STR_RESUMING_DOWNLOAD], downloaded / 1024.0);
+        else
+            snprintf(retry_message, 256, "%s (%llu B)", lang_strings[STR_RESUMING_DOWNLOAD], (unsigned long long)downloaded);
+    }
+
     // Downloads into "<dest>.part" and resumes from its current size when a
     // previous attempt was interrupted. The partial file is kept on failure.
     static int DownloadFileResumable(const char *src, const char *dest, uint64_t total_size)
@@ -427,6 +444,12 @@ namespace Actions
         std::string dest_path = dest;
         std::string part = PartialPath(dest_path);
         int attempts = transfer_retries + 1;
+
+        int64_t existing_part = FS::GetSize(part);
+        if (existing_part > 0 && (uint64_t)existing_part < total_size)
+            SetResumeMessage((uint64_t)existing_part);
+        else
+            retry_message[0] = '\0';
 
         for (int attempt = 0; attempt < attempts; attempt++)
         {
@@ -444,19 +467,30 @@ namespace Actions
             }
 
             if (offset == total_size)
-                return FS::Move(part, dest_path) ? 1 : 0;
+            {
+                int ret = FS::Move(part, dest_path) ? 1 : 0;
+                retry_message[0] = '\0';
+                return ret;
+            }
 
             FS::MkDirs(dest_path, true);
             client->Get(part, src, offset);
             int64_t after = FS::GetSize(part);
             if (after == (int64_t)total_size)
-                return FS::Move(part, dest_path) ? 1 : 0;
+            {
+                int ret = FS::Move(part, dest_path) ? 1 : 0;
+                retry_message[0] = '\0';
+                return ret;
+            }
 
             if (stop_activity)
                 return 0;
 
             if (attempt + 1 < attempts)
+            {
+                SetRetryMessage(attempt + 1, transfer_retries);
                 svcSleepThread(1000000000ull);
+            }
         }
 
         return 0;
@@ -470,6 +504,7 @@ namespace Actions
         RemoteClient *client = RemotePool::CurrentClient();
         std::string part = PartialPath(dest);
         int attempts = transfer_retries + 1;
+        retry_message[0] = '\0';
 
         for (int attempt = 0; attempt < attempts; attempt++)
         {
@@ -493,6 +528,7 @@ namespace Actions
                 {
                     // The client rejected resuming (e.g. WebDAV PATCH is not
                     // supported). Do not retry the same unsupported operation.
+                    retry_message[0] = '\0';
                     return 0;
                 }
 
@@ -505,14 +541,20 @@ namespace Actions
             if (offset == total_size)
             {
                 if (client->Rename(part, dest))
+                {
+                    retry_message[0] = '\0';
                     return 1;
+                }
                 // Some servers refuse to replace an existing destination.
                 // Only remove it when the rename actually needs that.
                 if (client->FileExists(dest))
                 {
                     client->Delete(dest);
                     if (client->Rename(part, dest))
+                    {
+                        retry_message[0] = '\0';
                         return 1;
+                    }
                 }
             }
 
@@ -520,7 +562,10 @@ namespace Actions
                 return 0;
 
             if (attempt + 1 < attempts)
+            {
+                SetRetryMessage(attempt + 1, transfer_retries);
                 svcSleepThread(1000000000ull);
+            }
         }
 
         return 0;
@@ -530,6 +575,7 @@ namespace Actions
     {
         int ret;
         int64_t filesize;
+        retry_message[0] = '\0';
         if (!RemotePool::CurrentClient()->Ping())
         {
             RemotePool::CurrentClient()->Quit();
@@ -557,7 +603,8 @@ namespace Actions
             sprintf(activity_message, "%s %s\n", lang_strings[STR_UPLOADING], src);
 
             int64_t local_size = FS::GetSize(src);
-            if (local_size > (int64_t)resume_file_size)
+            if (local_size > (int64_t)resume_file_size &&
+                RemotePool::CurrentClient()->SupportsResumeUpload(dest))
                 return UploadFileResumable(src, dest, (uint64_t)local_size);
 
             return RemotePool::CurrentClient()->Put(src, dest);
@@ -694,6 +741,7 @@ namespace Actions
     int DownloadFile(const char *src, const char *dest)
     {
         int ret;
+        retry_message[0] = '\0';
         bytes_transfered = 0;
         prev_tick = Util::GetTick();
         ret = RemotePool::CurrentClient()->Size(src, &bytes_to_download);
@@ -722,7 +770,8 @@ namespace Actions
         {
             prev_tick = Util::GetTick();
             sprintf(activity_message, "%s %s\n", lang_strings[STR_DOWNLOADING], src);
-            if (bytes_to_download > (int64_t)resume_file_size && bytes_to_download > 0)
+            if (bytes_to_download > (int64_t)resume_file_size && bytes_to_download > 0 &&
+                RemotePool::CurrentClient()->SupportsRange(src))
                 return DownloadFileResumable(src, dest, (uint64_t)bytes_to_download);
             return RemotePool::CurrentClient()->Get(dest, src);
         }

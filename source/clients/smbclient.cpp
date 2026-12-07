@@ -15,6 +15,8 @@
 #include "windows.h"
 #include "util.h"
 
+static const uint32_t SMB_CLIENT_BUFFER_SIZE = 1024 * 1024;
+
 SmbClient::SmbClient()
 {
 	snprintf(response, 1023, "%s", "");
@@ -58,8 +60,6 @@ int SmbClient::Connect(const std::string &url, const std::string &user, const st
 	}
 	smb2_destroy_url(smb_url);
 
-	max_read_size = smb2_get_max_read_size(smb2);
-	max_write_size = smb2_get_max_write_size(smb2);
 	connected = true;
 	return 1;
 }
@@ -219,11 +219,11 @@ int SmbClient::Get(const std::string &outputfile, const std::string &ppath, uint
 		return 0;
 	}
 
-	uint8_t *buff = (uint8_t*)malloc(max_read_size);
+	uint8_t *buff = (uint8_t*)malloc(SMB_CLIENT_BUFFER_SIZE);
 	int count = 0;
 	bytes_transfered = 0;
 	prev_tick = Util::GetTick();
-	while ((count = smb2_read(smb2, in, buff, max_read_size)) > 0)
+	while ((count = smb2_read(smb2, in, buff, SMB_CLIENT_BUFFER_SIZE)) > 0)
 	{
 		if (count < 0)
 		{
@@ -345,11 +345,11 @@ int SmbClient::Put(const std::string &inputfile, const std::string &ppath, uint6
 	if (offset > 0)
 		smb2_lseek(smb2, out, offset, SEEK_SET, NULL);
 
-	uint8_t* buff = (uint8_t*)malloc(max_write_size);
+	uint8_t* buff = (uint8_t*)malloc(SMB_CLIENT_BUFFER_SIZE);
 	int count = 0;
 	bytes_transfered = 0;
 	prev_tick = Util::GetTick();
-	while ((count = FS::Read(in, buff, max_write_size)) > 0)
+	while ((count = FS::Read(in, buff, SMB_CLIENT_BUFFER_SIZE)) > 0)
 	{
 		if (count < 0)
 		{
@@ -532,6 +532,16 @@ int SmbClient::Head(const std::string &ppath, void* buffer, uint16_t len)
 ClientType SmbClient::clientType()
 {
 	return CLIENT_TYPE_SMB;
+}
+
+bool SmbClient::SupportsRange(const std::string &path)
+{
+	return true;
+}
+
+bool SmbClient::SupportsResumeUpload(const std::string &path)
+{
+	return true;
 }
 
 uint32_t SmbClient::SupportedActions()

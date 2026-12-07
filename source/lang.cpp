@@ -147,6 +147,10 @@ char lang_strings[LANG_STRINGS_NUM][LANG_STR_SIZE] = {
 	"Language",                                                                             // STR_LANGUAGE
 	"Skip",                                                                                 // STR_SKIP
 	"Always overwrite",                                                                     // STR_ALWAYS_OVERWRITE
+	"Resume upload/download file size (MB)",                                                                // STR_RESUME_FILE_SIZE
+	"Max retries for resumable upload/download",                                                                              // STR_RETRIES
+	"Retrying",                                                                             // STR_RETRYING
+	"Resuming previous download",                                                           // STR_RESUMING_DOWNLOAD
 };
 
 bool needs_extended_font = false;

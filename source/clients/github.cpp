@@ -27,6 +27,7 @@ int GithubClient::Connect(const std::string &url, const std::string &username, c
     client->SetBasicAuth(username, password);
     client->InitSession(true, CHTTPClient::SettingsFlag::NO_FLAGS);
     client->SetCertificateFile(CACERT_FILE);
+    client->SetBufferSize(512 * 1024);
 
     if (Ping())
         this->connected = true;
@@ -189,6 +190,11 @@ int GithubClient::Get(const std::string &outputfile, const std::string &path, ui
         sprintf(this->response, "%ld - %s", status, lang_strings[STR_FAIL_DOWNLOAD_MSG]);
     }
     return 0;
+}
+
+bool GithubClient::SupportsRange(const std::string &path)
+{
+    return true;
 }
 
 int GithubClient::GetRange(const std::string &path, void *buffer, uint64_t size, uint64_t offset)

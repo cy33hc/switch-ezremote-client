@@ -37,6 +37,7 @@ public:
     int Quit();
     ClientType clientType();
     uint32_t SupportedActions();
+    bool SupportsRange(const std::string &path);
     static std::string Escape(const std::string &url);
     static std::string UnEscape(const std::string &url);
     static int DownloadProgressCallback(void* ptr, double dTotalToDownload, double dNowDownloaded, double dTotalToUpload, double dNowUploaded);
@@ -49,6 +50,7 @@ protected:
     std::string host_url;
     char response[512];
     bool connected = false;
+    bool range_supported = false;
 };
 
 #endif

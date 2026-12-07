@@ -14,14 +14,7 @@ namespace
     std::map<std::string, std::vector<RemoteClient *>> pool_idle;
     std::map<RemoteClient *, std::string> pool_key;
 
-    // Enough to overlap a couple of operations without exhausting the console's
-    // session slots.
     const size_t POOL_MAX_PER_SITE = 6;
-
-    // Live (checked out) connections per site: beyond this, callers wait so a
-    // burst of requests cannot exhaust the server's session limit.
-    // Transfers can hold a slot for minutes; keep enough headroom that
-    // browsing and short commands are never starved.
     const int POOL_MAX_CHECKED_OUT = 8;
     std::condition_variable pool_cv;
     std::map<std::string, int> pool_checked_out;

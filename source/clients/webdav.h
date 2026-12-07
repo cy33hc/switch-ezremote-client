@@ -22,6 +22,8 @@ public:
     std::vector<DirEntry> ListDir(const std::string &path);
     ClientType clientType();
     uint32_t SupportedActions();
+    bool SupportsRange(const std::string &path);
+    bool SupportsResumeUpload(const std::string &path);
     static std::string GetHttpUrl(std::string url);
 
 private:

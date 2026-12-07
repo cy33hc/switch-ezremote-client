@@ -1678,6 +1678,16 @@ ClientType FtpClient::clientType()
 	return CLIENT_TYPE_FTP;
 }
 
+bool FtpClient::SupportsRange(const std::string &path)
+{
+	return true;
+}
+
+bool FtpClient::SupportsResumeUpload(const std::string &path)
+{
+	return true;
+}
+
 uint32_t FtpClient::SupportedActions()
 {
 	return REMOTE_ACTION_ALL ^ REMOTE_ACTION_CUT ^ REMOTE_ACTION_COPY ^ REMOTE_ACTION_PASTE ^ REMOTE_ACTION_RAW_READ;

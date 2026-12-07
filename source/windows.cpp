@@ -1,5 +1,6 @@
 #include <switch.h>
 #include <stdio.h>
+#include <cstdlib>
 #include <algorithm>
 #include <set>
 #include "windows.h"
@@ -34,6 +35,8 @@ static ime_callback_t ime_cancelled = nullptr;
 static std::vector<std::string> *ime_multi_field;
 static char *ime_single_field;
 static int ime_field_size;
+static char resume_size_text[16];
+static char retries_text[16];
 
 bool handle_updates = false;
 int64_t bytes_transfered;
@@ -56,6 +59,7 @@ char local_filter[64];
 char remote_filter[64];
 char editor_text[1024];
 char activity_message[1024];
+char retry_message[256];
 int selected_browser = 0;
 int saved_selected_browser;
 bool activity_inprogess = false;
@@ -111,6 +115,7 @@ namespace Windows
         sprintf(status_message, "");
         sprintf(local_filter, "");
         sprintf(remote_filter, "");
+        sprintf(retry_message, "");
         dont_prompt_overwrite = false;
         confirm_transfer_state = -1;
         confirm_kind = CONFIRM_KIND_YESNO;
@@ -1386,7 +1391,13 @@ namespace Windows
                 ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + 490);
                 ImGui::Text("%s", activity_message);
                 ImGui::PopTextWrapPos();
-                ImGui::SetCursorPosY(cur_pos.y + 60);
+                if (retry_message[0] != '\0')
+                {
+                    ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + 490);
+                    ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.0f, 1.0f), "%s", retry_message);
+                    ImGui::PopTextWrapPos();
+                }
+                ImGui::SetCursorPosY(cur_pos.y + (retry_message[0] != '\0' ? 85 : 60));
 
                 if (file_transfering)
                 {
@@ -1578,8 +1589,11 @@ namespace Windows
             SetModalMode(true);
             ImGui::OpenPopup(lang_strings[STR_SETTINGS]);
 
-            ImGui::SetNextWindowPos(ImVec2(860, 75));
-            ImGui::SetNextWindowSizeConstraints(ImVec2(400, 80), ImVec2(400, 500), NULL, NULL);
+            ImGuiViewport *viewport = ImGui::GetMainViewport();
+            ImGui::SetNextWindowPos(
+                ImVec2(viewport->Pos.x + viewport->Size.x - 20.0f, viewport->Pos.y + 75.0f),
+                ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+            ImGui::SetNextWindowSizeConstraints(ImVec2(700, 80), ImVec2(700, 500), NULL, NULL);
             if (ImGui::BeginPopupModal(lang_strings[STR_SETTINGS], NULL, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoScrollbar))
             {
                 char id[192];
@@ -1592,15 +1606,15 @@ namespace Windows
                 ImGui::SetCursorPosX(posX + 5);
                 ImGui::Text("%s", lang_strings[STR_LANGUAGE]);
                 ImGui::SameLine();
-                ImGui::SetCursorPosX(posX + 100);
-                ImGui::SetNextItemWidth(285);
+                ImGui::SetCursorPosX(posX + 460);
+                ImGui::SetNextItemWidth(200);
                 if (ImGui::BeginCombo("##Language", language, ImGuiComboFlags_PopupAlignLeft | ImGuiComboFlags_HeightLargest))
                 {
                     for (int n = 0; n < langs.size(); n++)
                     {
                         const bool is_selected = strcmp(langs[n].c_str(), language) == 0;
                         ImGui::SetCursorPosX(ImGui::GetCursorPosX()+3);
-                        if (ImGui::Selectable(langs[n].c_str(), is_selected, ImGuiSelectableFlags_None, ImVec2(270, 0)))
+                        if (ImGui::Selectable(langs[n].c_str(), is_selected, ImGuiSelectableFlags_None, ImVec2(180, 0)))
                         {
                             if (strcmp(language, langs[n].c_str()) != 0)
                             {
@@ -1618,9 +1632,45 @@ namespace Windows
                     ImGui::EndCombo();
                 }
 
+                ImGui::SetCursorPosX(posX + 5);
+                ImGui::Text("%s", lang_strings[STR_RESUME_FILE_SIZE]);
+                ImGui::SameLine();
+                ImGui::SetCursorPosX(posX + 460);
+                char size_value[32];
+                sprintf(size_value, "%d MB##resumesize", resume_file_size / (1024 * 1024));
+                if (ImGui::Button(size_value, ImVec2(200, 0)))
+                {
+                    ResetImeCallbacks();
+                    sprintf(resume_size_text, "%d", resume_file_size / (1024 * 1024));
+                    ime_single_field = resume_size_text;
+                    ime_field_size = 9;
+                    ime_callback = SingleValueImeCallback;
+                    ime_after_update = AfterResumeSizeCallback;
+                    Dialog::initImeDialog(lang_strings[STR_RESUME_FILE_SIZE], resume_size_text, ime_field_size, SwkbdType_NumPad, 0, 0);
+                    gui_mode = GUI_MODE_IME;
+                }
+
+                ImGui::SetCursorPosX(posX + 5);
+                ImGui::Text("%s", lang_strings[STR_RETRIES]);
+                ImGui::SameLine();
+                ImGui::SetCursorPosX(posX + 460);
+                char retries_value[32];
+                sprintf(retries_value, "%d##retries", transfer_retries);
+                if (ImGui::Button(retries_value, ImVec2(200, 0)))
+                {
+                    ResetImeCallbacks();
+                    sprintf(retries_text, "%d", transfer_retries);
+                    ime_single_field = retries_text;
+                    ime_field_size = 3;
+                    ime_callback = SingleValueImeCallback;
+                    ime_after_update = AfterRetriesCallback;
+                    Dialog::initImeDialog(lang_strings[STR_RETRIES], retries_text, ime_field_size, SwkbdType_NumPad, 0, 0);
+                    gui_mode = GUI_MODE_IME;
+                }
+
                 ImGui::Separator();
                 sprintf(id, "%s##settings", lang_strings[STR_CLOSE]);
-                if (ImGui::Button(id, ImVec2(385, 0)))
+                if (ImGui::Button(id, ImVec2(680, 0)))
                 {
                     show_settings = false;
                     CONFIG::SaveGlobalConfig();
@@ -2119,6 +2169,26 @@ namespace Windows
     void CancelActionCallBack(int ime_result)
     {
         selected_action = ACTION_NONE;
+    }
+
+    void AfterResumeSizeCallback(int ime_result)
+    {
+        long mb = strtol(resume_size_text, nullptr, 10);
+        if (mb < 0)
+            mb = 0;
+        if (mb > 2000)
+            mb = 2000;
+        resume_file_size = (int)(mb * 1024 * 1024);
+    }
+
+    void AfterRetriesCallback(int ime_result)
+    {
+        int retries = atoi(retries_text);
+        if (retries < 0)
+            retries = 0;
+        if (retries > 20)
+            retries = 20;
+        transfer_retries = retries;
     }
 
     void AfterExtractFolderCallback(int ime_result)

@@ -28,6 +28,48 @@ int WebDAVClient::Connect(const std::string &host, const std::string &user, cons
     return BaseClient::Connect(url, user, pass);
 }
 
+bool WebDAVClient::SupportsRange(const std::string &path)
+{
+    CHTTPClient::HeadersMap headers;
+    CHTTPClient::HttpResponse res;
+    std::string encoded_url = this->host_url + CHTTPClient::EncodeUrl(GetFullPath(path));
+
+    if (client->Head(encoded_url, headers, res) && HTTP_SUCCESS(res.iCode))
+    {
+        auto accept_ranges = res.mapHeadersLowercase.find("accept-ranges");
+        return accept_ranges != res.mapHeadersLowercase.end() &&
+               accept_ranges->second.find("bytes") != std::string::npos;
+    }
+
+    return false;
+}
+
+bool WebDAVClient::SupportsResumeUpload(const std::string &path)
+{
+    CHTTPClient::HeadersMap headers;
+    CHTTPClient::HttpResponse res;
+    // OPTIONS on a not-yet-created file can return 404. Ask the base
+    // collection instead so the check reflects server capabilities.
+    std::string options_path = this->base_path.empty() ? "/" : this->base_path;
+    std::string encoded_url = this->host_url + CHTTPClient::EncodeUrl(options_path);
+
+    if (!client->CustomRequest("OPTIONS", encoded_url, headers, res) || !HTTP_SUCCESS(res.iCode))
+        return false;
+
+    auto allow = res.mapHeadersLowercase.find("allow");
+    if (allow != res.mapHeadersLowercase.end() &&
+        (allow->second.find("PATCH") != std::string::npos || allow->second.find("patch") != std::string::npos))
+        return true;
+
+    auto accept_patch = res.mapHeadersLowercase.find("accept-patch");
+    if (accept_patch != res.mapHeadersLowercase.end() &&
+        (accept_patch->second.find("octet-stream") != std::string::npos ||
+         accept_patch->second.find("patch") != std::string::npos))
+        return true;
+
+    return false;
+}
+
 bool WebDAVClient::PropFind(const std::string &path, int depth, CHTTPClient::HttpResponse &res)
 {
     CHTTPClient::HeadersMap headers;
@@ -357,7 +399,9 @@ int WebDAVClient::Copy(const std::string &from, const std::string &to)
     CHTTPClient::HttpResponse res;
 
     headers["Accept"] =  "*/*";
-    headers["Destination"] = GetFullPath(to);
+    // Destination must be an absolute, URL-encoded URI.
+    headers["Destination"] = this->host_url + CHTTPClient::EncodeUrl(GetFullPath(to));
+    headers["Overwrite"] = "T";
     std::string encode_url = this->host_url + CHTTPClient::EncodeUrl(GetFullPath(from));
 
     if (client->CustomRequest("COPY", encode_url, headers, res))
@@ -366,6 +410,7 @@ int WebDAVClient::Copy(const std::string &from, const std::string &to)
             return 1;
     }
 
+    snprintf(this->response, sizeof(this->response), "%d - %s", res.iCode, res.errMessage.c_str());
     return 0;
 }
 
@@ -375,7 +420,9 @@ int WebDAVClient::Move(const std::string &from, const std::string &to)
     CHTTPClient::HttpResponse res;
 
     headers["Accept"] =  "*/*";
-    headers["Destination"] = GetFullPath(to);
+    // Destination must be an absolute, URL-encoded URI.
+    headers["Destination"] = this->host_url + CHTTPClient::EncodeUrl(GetFullPath(to));
+    headers["Overwrite"] = "T";
     std::string encode_url = this->host_url + CHTTPClient::EncodeUrl(GetFullPath(from));
 
     if (client->CustomRequest("MOVE", encode_url, headers, res))
@@ -384,6 +431,7 @@ int WebDAVClient::Move(const std::string &from, const std::string &to)
             return 1;
     }
 
+    snprintf(this->response, sizeof(this->response), "%d - %s", res.iCode, res.errMessage.c_str());
     return 0;
 }
 

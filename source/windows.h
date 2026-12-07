@@ -33,6 +33,7 @@ extern char remote_file_to_select[];
 extern char local_filter[];
 extern char remote_filter[];
 extern char activity_message[];
+extern char retry_message[];
 extern char confirm_message[];
 extern bool activity_inprogess;
 extern bool stop_activity;
@@ -213,6 +214,8 @@ namespace Windows
     void AferServerChangeCallback(int ime_result);
     void AfterRemoteNativeFilterCallback(int ime_result);
     void AfterRemoteNativeFilterCancelCallback(int ime_result);
+    void AfterResumeSizeCallback(int ime_result);
+    void AfterRetriesCallback(int ime_result);
 }
 
 #endif
