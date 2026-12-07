@@ -120,8 +120,22 @@ int BaseClient::Get(const std::string &outputfile, const std::string &path, uint
 
     client->SetProgressFnCallback(&bytes_transfered, DownloadProgressCallback);
     std::string encoded_url = this->host_url + CHTTPClient::EncodeUrl(GetFullPath(path));
-    if (client->DownloadFile(outputfile, encoded_url, status))
+    if (client->DownloadFile(outputfile, encoded_url, status, offset))
     {
+        if (offset > 0 && status != 206)
+        {
+            // The server ignored the Range request and appended the whole file.
+            // Restart cleanly from zero; servers without Range support still
+            // need to be able to download.
+            if (status == 200)
+            {
+                remove(outputfile.c_str());
+                if (client->DownloadFile(outputfile, encoded_url, status, 0))
+                    return 1;
+            }
+            sprintf(this->response, "%ld - %s", status, lang_strings[STR_FAIL_DOWNLOAD_MSG]);
+            return 0;
+        }
         return 1;
     }
     else

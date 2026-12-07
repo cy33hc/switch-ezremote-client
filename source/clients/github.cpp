@@ -167,8 +167,21 @@ int GithubClient::Get(const std::string &outputfile, const std::string &path, ui
 
     client->SetProgressFnCallback(&bytes_transfered, DownloadProgressCallback);
     std::string encoded_url = this->m_download_url + CHTTPClient::EncodeUrl(m_assets[path_parts[0]][path_parts[1]].url);
-    if (client->DownloadFile(outputfile, encoded_url, status))
+    if (client->DownloadFile(outputfile, encoded_url, status, offset))
     {
+        if (offset > 0 && status != 206)
+        {
+            // Range was ignored; restart from zero rather than keep a
+            // duplicated prefix.
+            if (status == 200)
+            {
+                remove(outputfile.c_str());
+                if (client->DownloadFile(outputfile, encoded_url, status, 0))
+                    return 1;
+            }
+            sprintf(this->response, "%ld - %s", status, lang_strings[STR_FAIL_DOWNLOAD_MSG]);
+            return 0;
+        }
         return 1;
     }
     else

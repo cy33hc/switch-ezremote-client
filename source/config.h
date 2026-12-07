@@ -41,6 +41,10 @@
 #define HTTP_SERVER_GITHUB "Github"
 
 #define CONFIG_LANGUAGE "language"
+#define CONFIG_RESUME_FILE_SIZE "resume_file_size"
+#define CONFIG_TRANSFER_RETRIES "transfer_retries"
+#define DEFAULT_RESUME_FILE_SIZE (1024 * 1024)
+#define DEFAULT_TRANSFER_RETRIES 3
 #define MAX_EDIT_FILE_SIZE 32768
 
 struct RemoteSettings
@@ -66,6 +70,8 @@ extern char app_ver[6];
 extern char last_site[32];
 extern char display_site[32];
 extern char language[128];
+extern int resume_file_size;
+extern int transfer_retries;
 extern RemoteSettings *remote_settings;
 extern RemoteClient *remoteclient;
 extern int max_edit_file_size;
