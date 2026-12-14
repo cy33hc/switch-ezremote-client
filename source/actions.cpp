@@ -1,4 +1,9 @@
 #include <string.h>
+#include <errno.h>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <archive.h>
 #include "common.h"
 #include "config.h"
@@ -496,6 +501,442 @@ namespace Actions
         return 0;
     }
 
+    // ---- Parallel chunked download ----
+    //
+    // Splits the file into 1 MB chunks and hands them out, in order, to the
+    // worker threads. Each worker handles exactly one chunk: it downloads it
+    // through its own pooled connection, then writes it into the shared
+    // "<dest>.part" file through one shared FILE*, strictly in chunk order.
+    // The reads and the writes overlap: while one worker holds the part-file
+    // lock and writes its chunk, the others are already fetching the next
+    // chunks from the network.
+    //
+    // The thread slots are recycled round-robin: as soon as a worker
+    // finishes, a replacement is started into the freed slot, so the number
+    // of active workers stays at the configured thread count for the whole
+    // run. Every chunk therefore gets a fresh pooled connection instead of
+    // one connection being stretched over the entire file.
+    //
+    // Because the writes happen in order, the part file always grows
+    // sequentially and needs no pre-allocation pass: every offset is
+    // materialized by the single thread writing it, right before the chunk
+    // lands. The resume state is therefore just one counter - the number of
+    // chunks fully written - persisted in a sidecar state file.
+
+    struct ParallelJob
+    {
+        const char *src;
+        uint64_t total_size;
+        uint64_t num_chunks;
+        char error[256];  // first failure reason, for the status message
+        FILE *file;       // shared part-file handle, opened by the caller
+        FILE *state_file; // shared progress sidecar handle, may be nullptr
+    };
+
+    // One recycled worker slot. The worker marks the slot done when it
+    // returns; the slot's connection is already back in the pool by then
+    // (see the destructor order in ParallelChunkThread), so the replacement
+    // thread can pick the connection up again.
+    struct ParallelSlot
+    {
+        ParallelJob *job;
+        std::atomic<bool> done;
+    };
+
+    // Every block is one HTTP range request (or one FTP REST+RETR / SMB read
+    // sequence), so small blocks pay that per-request setup far too often.
+    // 1 MB matches the largest single write the rest of this client performs
+    // (SMB_CLIENT_BUFFER_SIZE / the curl receive buffer) and keeps the
+    // per-thread buffer small.
+#define PARALLEL_DOWNLOAD_CHUNK_SIZE (1024 * 1024)
+
+    static std::mutex parallel_mutex;
+    static uint64_t parallel_progress = 0;
+
+    // Serializes access to the shared part/state file handles: all threads
+    // write through one FILE each, so seek+write+flush must happen as one
+    // atomic step across threads. It also guards the write-order condition
+    // variable below.
+    static std::mutex parallel_file_mutex;
+    static std::condition_variable parallel_write_cv;
+
+    // Chunk hand-out and write-order counters, plus the pipeline stop flag.
+    // With in-order writes a chunk that cannot be fetched must not be
+    // skipped, so one failed chunk stops the whole run; the next run
+    // resumes from it.
+    static std::atomic<uint64_t> parallel_next_chunk{0};
+    static std::atomic<uint64_t> parallel_next_write{0};
+    static std::atomic<bool> parallel_abort{false};
+
+    // Failure reason of the last parallel download; surfaced by Download().
+    static char parallel_error[256];
+
+    static void ParallelJobError(ParallelJob *job, const char *fmt, ...)
+    {
+        parallel_mutex.lock();
+        if (job->error[0] == '\0')
+        {
+            va_list args;
+            va_start(args, fmt);
+            vsnprintf(job->error, sizeof(job->error), fmt, args);
+            va_end(args);
+        }
+        parallel_mutex.unlock();
+    }
+
+    // Stops the pipeline and wakes every thread waiting for its write turn.
+    static void ParallelStop()
+    {
+        parallel_abort = true;
+        parallel_file_mutex.lock();
+        parallel_write_cv.notify_all();
+        parallel_file_mutex.unlock();
+    }
+
+    static void ParallelProgressAdd(uint64_t bytes)
+    {
+        parallel_mutex.lock();
+        parallel_progress += bytes;
+        bytes_transfered = (int64_t)parallel_progress;
+        parallel_mutex.unlock();
+    }
+
+    static void ParallelSetRetryMessage(int retry, int total_retries)
+    {
+        parallel_mutex.lock();
+        SetRetryMessage(retry, total_retries);
+        parallel_mutex.unlock();
+    }
+
+    static void ParallelChunkThread(void *argp)
+    {
+        ParallelSlot *slot = (ParallelSlot *)argp;
+        ParallelJob *job = slot->job;
+
+        // Declared before the ThreadClient guard so it is destroyed last:
+        // the connection returns to the pool first, and only then is the
+        // slot marked free for its round-robin replacement.
+        struct SlotRelease
+        {
+            ParallelSlot *slot;
+            ~SlotRelease() { slot->done.store(true); }
+        } slot_release{slot};
+
+        // Each chunk is fetched through its own pooled connection. A failed
+        // acquire means the site is unreachable, which no replacement thread
+        // can work around either, so the run stops instead of cycling.
+        ThreadClient thread_client;
+        if (thread_client.held == nullptr)
+        {
+            ParallelJobError(job, "no connection available for a worker");
+            ParallelStop();
+            return;
+        }
+
+        RemoteClient *client = RemotePool::CurrentClient();
+
+        const uint64_t chunk_size = PARALLEL_DOWNLOAD_CHUNK_SIZE;
+        char *buffer = (char *)malloc(chunk_size);
+        if (buffer == nullptr)
+        {
+            ParallelJobError(job, "worker out of memory");
+            ParallelStop();
+            return;
+        }
+
+        // One chunk per worker: the orchestrator starts a replacement as
+        // soon as this thread returns. Chunks are handed out in order, so
+        // the write order matches the file order and the part file grows
+        // sequentially.
+        uint64_t index = parallel_next_chunk.fetch_add(1);
+        if (index < job->num_chunks)
+        {
+            uint64_t offset = index * chunk_size;
+            uint64_t to_read = MIN(chunk_size, job->total_size - offset);
+            int attempts = transfer_retries + 1;
+
+            // Fetch the chunk with no lock held: this is what overlaps with
+            // the other workers writing the chunks ahead of this one.
+            bool downloaded = false;
+            for (int attempt = 0; attempt < attempts; attempt++)
+            {
+                if (stop_activity || parallel_abort)
+                    break;
+
+                if (client->GetRange(job->src, buffer, to_read, offset) == 1)
+                {
+                    downloaded = true;
+                    break;
+                }
+
+                ParallelJobError(job, "chunk %llu at %llu: %s",
+                                 (unsigned long long)index, (unsigned long long)offset, client->LastResponse());
+                if (attempt + 1 < attempts)
+                {
+                    ParallelSetRetryMessage(attempt + 1, transfer_retries);
+                    svcSleepThread(1000000000ull);
+                }
+            }
+
+            if (!downloaded)
+            {
+                ParallelStop(); // in-order writes: a missing chunk cannot be skipped
+            }
+            else
+            {
+                ParallelProgressAdd(to_read);
+
+                // Write the chunk once every preceding chunk is on disk.
+                // While this worker waits for its turn, the others are
+                // downloading the chunks behind it. The timed wait lets a
+                // user stop be noticed even though stop_activity is not
+                // signalled on the condition variable.
+                {
+                    std::unique_lock<std::mutex> lk(parallel_file_mutex);
+                    while (parallel_next_write.load() < index && !parallel_abort && !stop_activity)
+                        parallel_write_cv.wait_for(lk, std::chrono::milliseconds(250));
+
+                    if (!parallel_abort && !stop_activity && parallel_next_write.load() >= index)
+                    {
+                        int wrote = (FS::Seek(job->file, offset) == 0)
+                                        ? FS::Write(job->file, buffer, (uint32_t)to_read)
+                                        : -1;
+                        if (wrote != (int)to_read)
+                        {
+                            ParallelJobError(job, "chunk %llu at %llu: write failed: %s",
+                                             (unsigned long long)index, (unsigned long long)offset, strerror(errno));
+                            parallel_abort = true;
+                            parallel_write_cv.notify_all();
+                        }
+                        else
+                        {
+                            fflush(job->file);
+
+                            // Optional progress sidecar. When it is
+                            // unavailable the download still runs, it just
+                            // cannot resume across runs.
+                            if (job->state_file != nullptr)
+                            {
+                                uint64_t completed = index + 1;
+                                FS::Seek(job->state_file, 0);
+                                fwrite(&completed, sizeof(completed), 1, job->state_file);
+                                fflush(job->state_file);
+                            }
+
+                            parallel_next_write.store(index + 1);
+                            parallel_write_cv.notify_all();
+                        }
+                    }
+                }
+            }
+        }
+
+        free(buffer);
+    }
+
+    static int DownloadFileParallel(const char *src, const char *dest, uint64_t total_size)
+    {
+        std::string dest_path = dest;
+        std::string part = PartialPath(dest_path);
+        std::string state = part + ".state";
+        parallel_error[0] = '\0';
+
+        int num_threads = parallel_download_threads;
+        if (num_threads < 1)
+            num_threads = 1;
+        if (num_threads > MAX_PARALLEL_DOWNLOAD_THREADS)
+            num_threads = MAX_PARALLEL_DOWNLOAD_THREADS;
+
+        const uint64_t chunk_size = PARALLEL_DOWNLOAD_CHUNK_SIZE;
+        uint64_t num_chunks = (total_size + chunk_size - 1) / chunk_size;
+
+        FS::MkDirs(dest_path, true);
+
+        // Resume when a previous parallel run left a valid state file and a
+        // part file holding exactly the chunks it reports. The writes are in
+        // order, so the part file always contains chunks 0..completed-1 and
+        // its size doubles as the resume check - the file is never
+        // pre-allocated to the full size up front.
+        uint64_t start_chunk = 0;
+        bool resume = false;
+        if (FS::GetSize(state) == (int64_t)sizeof(uint64_t))
+        {
+            FILE *f = FS::OpenRead(state);
+            if (f != nullptr)
+            {
+                uint64_t completed = 0;
+                if (fread(&completed, sizeof(completed), 1, f) == 1 && completed <= num_chunks &&
+                    FS::GetSize(part) == (int64_t)MIN(completed * chunk_size, total_size))
+                {
+                    resume = true;
+                    start_chunk = completed;
+                }
+                FS::Close(f);
+            }
+        }
+
+        FILE *part_file = nullptr;
+        if (resume)
+        {
+            part_file = FS::OpenUpdate(part);
+            if (part_file == nullptr)
+            {
+                // A leftover file that cannot even be opened is discarded
+                // and the download starts over.
+                FS::Rm(state);
+                FS::Rm(part);
+                resume = false;
+            }
+        }
+
+        if (!resume)
+        {
+            FS::Rm(state);
+            FS::Rm(part);
+
+            // No pre-allocation pass: the part file starts empty and grows
+            // chunk by chunk as the workers write to it, in order.
+            part_file = FS::Create(part);
+            if (part_file == nullptr)
+            {
+                // The filesystem would not hold a new file. Fall back to
+                // the single-stream resumable download.
+                return DownloadFileResumable(src, dest, total_size);
+            }
+
+            // Write the zeroed state file.
+            FILE *f = FS::Create(state);
+            if (f != nullptr)
+            {
+                uint64_t zero = 0;
+                fwrite(&zero, sizeof(zero), 1, f);
+                fflush(f);
+                FS::Close(f);
+            }
+        }
+
+        if (part_file == nullptr)
+        {
+            snprintf(parallel_error, sizeof(parallel_error), "cannot open part file: %s", strerror(errno));
+            return 0;
+        }
+
+        FILE *state_file = FS::OpenUpdate(state);
+
+        uint64_t already = MIN(start_chunk * chunk_size, total_size);
+
+        if (start_chunk > 0)
+            SetResumeMessage(already);
+        else
+            retry_message[0] = '\0';
+
+        parallel_mutex.lock();
+        parallel_progress = already;
+        bytes_transfered = (int64_t)already;
+        parallel_mutex.unlock();
+
+        parallel_next_chunk = start_chunk;
+        parallel_next_write = start_chunk;
+        parallel_abort = false;
+
+        ParallelJob job;
+        job.src = src;
+        job.total_size = total_size;
+        job.num_chunks = num_chunks;
+        job.error[0] = '\0';
+        job.file = part_file;
+        job.state_file = state_file;
+
+        ParallelSlot slots[MAX_PARALLEL_DOWNLOAD_THREADS];
+        for (int i = 0; i < MAX_PARALLEL_DOWNLOAD_THREADS; i++)
+            slots[(size_t)i].job = &job;
+
+        // Round-robin slot recycling: 0 = free, 1 = running, 2 = unusable
+        // (create or start failed, never retried). As soon as a worker marks
+        // its slot done it is reaped and offered to the next spawn, so the
+        // number of active workers stays at num_threads while chunks remain.
+        Thread thread_ids[MAX_PARALLEL_DOWNLOAD_THREADS];
+        unsigned char slot_state[MAX_PARALLEL_DOWNLOAD_THREADS] = {0};
+        uint64_t next_slot = 0;
+        int live = 0;
+
+        while (true)
+        {
+            while (live < num_threads && parallel_next_chunk.load() < job.num_chunks &&
+                   !parallel_abort && !stop_activity)
+            {
+                int slot = -1;
+                for (int k = 0; k < num_threads; k++)
+                {
+                    int cand = (int)((next_slot + (uint64_t)k) % (uint64_t)num_threads);
+                    if (slot_state[(size_t)cand] == 0)
+                    {
+                        slot = cand;
+                        next_slot = (uint64_t)cand + 1;
+                        break;
+                    }
+                }
+                if (slot < 0)
+                    break;
+
+                slots[(size_t)slot].done.store(false);
+                int res = threadCreate(&thread_ids[slot], ParallelChunkThread, &slots[(size_t)slot],
+                                       NULL, 0x100000, 0x3B, -2);
+                if (R_FAILED(res))
+                {
+                    slot_state[(size_t)slot] = 2;
+                    continue;
+                }
+                res = threadStart(&thread_ids[slot]);
+                if (R_FAILED(res))
+                {
+                    threadClose(&thread_ids[slot]);
+                    slot_state[(size_t)slot] = 2;
+                    continue;
+                }
+                slot_state[(size_t)slot] = 1;
+                live++;
+            }
+
+            if (live == 0)
+                break;
+
+            // Reap the workers that finished so their slots can be reused.
+            for (int k = 0; k < num_threads; k++)
+            {
+                if (slot_state[(size_t)k] == 1 && slots[(size_t)k].done.load())
+                {
+                    threadWaitForExit(&thread_ids[k]);
+                    threadClose(&thread_ids[k]);
+                    slot_state[(size_t)k] = 0;
+                    live--;
+                }
+            }
+
+            svcSleepThread(5 * 1000 * 1000); // 5 ms
+        }
+
+        FS::Close(part_file);
+        if (state_file != nullptr)
+            FS::Close(state_file);
+
+        bool all_done = (parallel_next_write.load() == num_chunks) && !stop_activity;
+
+        if (all_done)
+        {
+            int ret = FS::Move(part, dest_path) ? 1 : 0;
+            if (ret)
+                FS::Rm(state);
+            retry_message[0] = '\0';
+            return ret;
+        }
+
+        // Keep the part file and state file so the next run can resume from
+        // the first chunk that is missing.
+        if (job.error[0] != '\0')
+            snprintf(parallel_error, sizeof(parallel_error), "%s", job.error);
+        return 0;
+    }
     // Uploads through "<dest>.part" and resumes from the remote temporary
     // file's current size when the client supports offset writes. The partial
     // remote file is kept on failure.
@@ -742,6 +1183,7 @@ namespace Actions
     {
         int ret;
         retry_message[0] = '\0';
+        parallel_error[0] = '\0';
         bytes_transfered = 0;
         prev_tick = Util::GetTick();
         ret = RemotePool::CurrentClient()->Size(src, &bytes_to_download);
@@ -772,7 +1214,11 @@ namespace Actions
             sprintf(activity_message, "%s %s\n", lang_strings[STR_DOWNLOADING], src);
             if (bytes_to_download > (int64_t)resume_file_size && bytes_to_download > 0 &&
                 RemotePool::CurrentClient()->SupportsRange(src))
+            {
+                if (parallel_download_threads > 1)
+                    return DownloadFileParallel(src, dest, (uint64_t)bytes_to_download);
                 return DownloadFileResumable(src, dest, (uint64_t)bytes_to_download);
+            }
             return RemotePool::CurrentClient()->Get(dest, src);
         }
 
@@ -818,7 +1264,10 @@ namespace Actions
                     ret = DownloadFile(entries[i].path.c_str(), new_path);
                     if (ret <= 0)
                     {
-                        snprintf(status_message, 1023, "%s %s", lang_strings[STR_FAIL_DOWNLOAD_MSG], entries[i].path.c_str());
+                        if (parallel_error[0] != '\0')
+                            snprintf(status_message, 1023, "%s %s - %s", lang_strings[STR_FAIL_DOWNLOAD_MSG], entries[i].path.c_str(), parallel_error);
+                        else
+                            snprintf(status_message, 1023, "%s %s", lang_strings[STR_FAIL_DOWNLOAD_MSG], entries[i].path.c_str());
                         free(new_path);
                         return ret;
                     }
@@ -836,7 +1285,10 @@ namespace Actions
             if (ret <= 0)
             {
                 free(new_path);
-                snprintf(status_message, 1023, "%s %s", lang_strings[STR_FAIL_DOWNLOAD_MSG], src.path.c_str());
+                if (parallel_error[0] != '\0')
+                    snprintf(status_message, 1023, "%s %s - %s", lang_strings[STR_FAIL_DOWNLOAD_MSG], src.path.c_str(), parallel_error);
+                else
+                    snprintf(status_message, 1023, "%s %s", lang_strings[STR_FAIL_DOWNLOAD_MSG], src.path.c_str());
                 return 0;
             }
             free(new_path);

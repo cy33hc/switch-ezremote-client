@@ -32,6 +32,10 @@ namespace FS
     // open existing file in read/write, fails if file does not exist
     FILE *OpenRW(const std::string &path);
 
+    // open existing file in read/write without truncating it, fails if the
+    // file does not exist. Used for random-access writes at arbitrary offsets.
+    FILE *OpenUpdate(const std::string &path);
+
     // open existing file in read/write, fails if file does not exist
     FILE *OpenRead(const std::string &path);
 

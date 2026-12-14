@@ -93,6 +93,12 @@ namespace FS
         return fd;
     }
 
+    FILE *OpenUpdate(const std::string &path)
+    {
+        FILE *fd = fopen(path.c_str(), "r+");
+        return fd;
+    }
+
     FILE *OpenRead(const std::string &path)
     {
         FILE *fd = fopen(path.c_str(), "r");

@@ -51,6 +51,13 @@ protected:
     char response[512];
     bool connected = false;
     bool range_supported = false;
+
+    // Sink for the HTTP client's progress callback during range requests.
+    // The library never unsets a progress callback once set, so a client
+    // that previously ran Get() would otherwise keep writing its chunk
+    // progress into the global bytes_transfered during GetRange() too.
+    // Redirecting to this member keeps range requests from clobbering it.
+    int64_t range_progress_sink;
 };
 
 #endif

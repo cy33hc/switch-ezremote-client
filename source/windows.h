@@ -216,6 +216,7 @@ namespace Windows
     void AfterRemoteNativeFilterCancelCallback(int ime_result);
     void AfterResumeSizeCallback(int ime_result);
     void AfterRetriesCallback(int ime_result);
+    void AfterParallelThreadsCallback(int ime_result);
 }
 
 #endif

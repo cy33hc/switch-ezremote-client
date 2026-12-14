@@ -170,6 +170,31 @@ int BaseClient::Get(const std::string &outputfile, const std::string &path, uint
     return 1;
 }
 
+namespace
+{
+    // Receives a range response body straight into the caller's buffer. The
+    // callback overload of CHTTPClient::Get streams the body here directly,
+    // whereas the plain overload first grows a full copy in
+    // HttpResponse::strBody and then has to be copied again.
+    struct RangeBufferSink
+    {
+        void *buffer;
+        uint64_t capacity;
+        uint64_t written;
+    };
+
+    size_t RangeBufferWriteCallback(void *ptr, size_t size, size_t nmemb, void *userdata)
+    {
+        RangeBufferSink *sink = (RangeBufferSink *)userdata;
+        size_t len = size * nmemb;
+        if (sink->written + len > sink->capacity)
+            return 0; // more data than the range asked for: abort
+        memcpy((char *)sink->buffer + sink->written, ptr, len);
+        sink->written += len;
+        return len;
+    }
+}
+
 int BaseClient::GetRange(const std::string &path, void *buffer, uint64_t size, uint64_t offset)
 {
     CHTTPClient::HttpResponse res;
@@ -179,18 +204,39 @@ int BaseClient::GetRange(const std::string &path, void *buffer, uint64_t size, u
     sprintf(range_header, "bytes=%llu-%llu", offset, offset + size - 1);
     headers["Range"] = range_header;
 
+    RangeBufferSink sink;
+    sink.buffer = buffer;
+    sink.capacity = size;
+    sink.written = 0;
+
+    // Keep any progress callback previously installed by Get() on this
+    // (possibly pooled) client from writing chunk progress into the global
+    // bytes_transfered while this range request runs.
+    client->SetProgressFnCallback(&range_progress_sink, DownloadProgressCallback);
+
     std::string encoded_url = this->host_url + CHTTPClient::EncodeUrl(GetFullPath(path));
-    if (client->Get(encoded_url, headers, res))
-    {
-        uint64_t len = MIN(size, res.strBody.size());
-        memcpy(buffer, res.strBody.data(), len);
-        return 1;
-    }
-    else
+    if (!client->Get(encoded_url, headers, res, (void *)RangeBufferWriteCallback, &sink))
     {
         sprintf(this->response, "%s", res.errMessage.c_str());
+        return 0;
     }
-    return 0;
+
+    if (offset > 0 && res.iCode != 206)
+    {
+        // The server ignored the Range request and answered with the whole
+        // file. The bytes it would write at this offset are wrong.
+        sprintf(this->response, "%d - %s", res.iCode, lang_strings[STR_FAIL_DOWNLOAD_MSG]);
+        return 0;
+    }
+
+    if (sink.written != size)
+    {
+        // Short read: the requested range was not fully delivered.
+        sprintf(this->response, "%s", lang_strings[STR_FAIL_DOWNLOAD_MSG]);
+        return 0;
+    }
+
+    return 1;
 }
 
 int BaseClient::Put(const std::string &inputfile, const std::string &path, uint64_t offset)

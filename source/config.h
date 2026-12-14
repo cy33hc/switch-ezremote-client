@@ -43,8 +43,13 @@
 #define CONFIG_LANGUAGE "language"
 #define CONFIG_RESUME_FILE_SIZE "resume_file_size"
 #define CONFIG_TRANSFER_RETRIES "transfer_retries"
+#define CONFIG_PARALLEL_DOWNLOAD_THREADS "parallel_download_threads"
 #define DEFAULT_RESUME_FILE_SIZE (100 * 1024 * 1024)
 #define DEFAULT_TRANSFER_RETRIES 3
+#define DEFAULT_PARALLEL_DOWNLOAD_THREADS 2
+// The pool allows 8 checked-out connections per site. The calling download
+// thread holds one, so worker threads are capped below that.
+#define MAX_PARALLEL_DOWNLOAD_THREADS 7
 #define MAX_EDIT_FILE_SIZE 32768
 
 struct RemoteSettings
@@ -72,6 +77,7 @@ extern char display_site[32];
 extern char language[128];
 extern int resume_file_size;
 extern int transfer_retries;
+extern int parallel_download_threads;
 extern RemoteSettings *remote_settings;
 extern RemoteClient *remoteclient;
 extern int max_edit_file_size;

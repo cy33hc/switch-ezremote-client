@@ -37,6 +37,7 @@ static char *ime_single_field;
 static int ime_field_size;
 static char resume_size_text[16];
 static char retries_text[16];
+static char parallel_threads_text[16];
 
 bool handle_updates = false;
 int64_t bytes_transfered;
@@ -1668,6 +1669,24 @@ namespace Windows
                     gui_mode = GUI_MODE_IME;
                 }
 
+                ImGui::SetCursorPosX(posX + 5);
+                ImGui::Text("%s", lang_strings[STR_PARALLEL_DOWNLOADS]);
+                ImGui::SameLine();
+                ImGui::SetCursorPosX(posX + 460);
+                char parallel_value[32];
+                sprintf(parallel_value, "%d##parallel", parallel_download_threads);
+                if (ImGui::Button(parallel_value, ImVec2(200, 0)))
+                {
+                    ResetImeCallbacks();
+                    sprintf(parallel_threads_text, "%d", parallel_download_threads);
+                    ime_single_field = parallel_threads_text;
+                    ime_field_size = 3;
+                    ime_callback = SingleValueImeCallback;
+                    ime_after_update = AfterParallelThreadsCallback;
+                    Dialog::initImeDialog(lang_strings[STR_PARALLEL_DOWNLOADS], parallel_threads_text, ime_field_size, SwkbdType_NumPad, 0, 0);
+                    gui_mode = GUI_MODE_IME;
+                }
+
                 ImGui::Separator();
                 sprintf(id, "%s##settings", lang_strings[STR_CLOSE]);
                 if (ImGui::Button(id, ImVec2(680, 0)))
@@ -2189,6 +2208,16 @@ namespace Windows
         if (retries > 20)
             retries = 20;
         transfer_retries = retries;
+    }
+
+    void AfterParallelThreadsCallback(int ime_result)
+    {
+        int threads = atoi(parallel_threads_text);
+        if (threads < 1)
+            threads = 1;
+        if (threads > MAX_PARALLEL_DOWNLOAD_THREADS)
+            threads = MAX_PARALLEL_DOWNLOAD_THREADS;
+        parallel_download_threads = threads;
     }
 
     void AfterExtractFolderCallback(int ime_result)

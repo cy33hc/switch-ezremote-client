@@ -25,6 +25,7 @@ char display_site[32];
 char language[128];
 int resume_file_size;
 int transfer_retries;
+int parallel_download_threads;
 int max_edit_file_size;
 std::vector<std::string> sites;
 std::map<std::string, RemoteSettings> site_settings;
@@ -109,6 +110,13 @@ namespace CONFIG
             transfer_retries = 20;
         WriteInt(CONFIG_GLOBAL, CONFIG_TRANSFER_RETRIES, transfer_retries);
 
+        parallel_download_threads = ReadInt(CONFIG_GLOBAL, CONFIG_PARALLEL_DOWNLOAD_THREADS, DEFAULT_PARALLEL_DOWNLOAD_THREADS);
+        if (parallel_download_threads < 1)
+            parallel_download_threads = DEFAULT_PARALLEL_DOWNLOAD_THREADS;
+        else if (parallel_download_threads > MAX_PARALLEL_DOWNLOAD_THREADS)
+            parallel_download_threads = MAX_PARALLEL_DOWNLOAD_THREADS;
+        WriteInt(CONFIG_GLOBAL, CONFIG_PARALLEL_DOWNLOAD_THREADS, parallel_download_threads);
+
         for (int i = 0; i < sites.size(); i++)
         {
             RemoteSettings setting;
@@ -184,6 +192,7 @@ namespace CONFIG
         WriteString(CONFIG_GLOBAL, CONFIG_LANGUAGE, language);
         WriteInt(CONFIG_GLOBAL, CONFIG_RESUME_FILE_SIZE, resume_file_size);
         WriteInt(CONFIG_GLOBAL, CONFIG_TRANSFER_RETRIES, transfer_retries);
+        WriteInt(CONFIG_GLOBAL, CONFIG_PARALLEL_DOWNLOAD_THREADS, parallel_download_threads);
 
         WriteIniFile(CONFIG_INI_FILE);
         CloseIniFile();

@@ -270,9 +270,21 @@ int SmbClient::GetRange(void *fp, void *buffer, uint64_t size, uint64_t offset)
 
 	smb2_lseek(smb2, in, offset, SEEK_SET, NULL);
 
-	int count = smb2_read(smb2, in, (uint8_t *)buffer, size);
-	if (count != size)
-		return 0;
+	// A single smb2_read delivers at most one response, capped by the
+	// server's max read size, so keep reading until the whole range has
+	// arrived instead of treating a short read as an error.
+	uint64_t remaining = size;
+	uint8_t *p = (uint8_t *)buffer;
+	while (remaining > 0)
+	{
+		uint32_t to_read = (uint32_t)MIN(remaining, (uint64_t)SMB_CLIENT_BUFFER_SIZE);
+		int count = smb2_read(smb2, in, p, to_read);
+		if (count <= 0)
+			return 0;
+
+		p += count;
+		remaining -= (uint64_t)count;
+	}
 
 	return 1;
 }
