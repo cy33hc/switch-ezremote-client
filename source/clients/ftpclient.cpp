@@ -313,7 +313,7 @@ int FtpClient::Readline(char *buf, int max, ftphandle *nControl)
 /*
  * FtpLastResponse - return a pointer to the last response received
  */
-char *FtpClient::LastResponse()
+const char *FtpClient::LastResponse()
 {
 	if ((mp_ftphandle) && (mp_ftphandle->dir == FTP_CLIENT_CONTROL))
 		return mp_ftphandle->response;

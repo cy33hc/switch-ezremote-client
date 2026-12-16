@@ -62,9 +62,6 @@ namespace Actions
         FILE *state_file; // shared progress sidecar handle, may be nullptr
     };
 
-    // One downloaded chunk waiting in the ordered-write queue. Nodes form a
-    // singly-linked list sorted by chunk index; the queue owns data until the
-    // writer lands it or the job aborts.
     struct ParallelPendingChunk
     {
         uint64_t index;
@@ -75,10 +72,6 @@ namespace Actions
 
     static std::mutex parallel_mutex;
     static uint64_t parallel_progress = 0;
-    // Guards the chunk queue and the sliding window over chunk assignment:
-    // workers may claim at most parallel_queue_cap chunks ahead of the
-    // writer, so publishing a downloaded chunk never waits for room and no
-    // worker ever holds a chunk the writer is blocked on.
     static std::mutex parallel_queue_mutex;
     static std::condition_variable parallel_queue_cv;
     static ParallelPendingChunk *parallel_queue_head;
@@ -1114,7 +1107,7 @@ namespace Actions
                     return 1;
 
                 int path_length = strlen(dest) + entries[i].name.size() + 2;
-                char *new_path = malloc(path_length);
+                char *new_path = (char *)malloc(path_length);
                 snprintf(new_path, path_length, "%s%s%s", dest, FS::hasEndSlash(dest) ? "" : "/", entries[i].name.c_str());
 
                 if (entries[i].isDir)
@@ -1150,7 +1143,7 @@ namespace Actions
         else
         {
             int path_length = strlen(dest) + src.name.size() + 2;
-            char *new_path = malloc(path_length);
+            char *new_path = (char *)malloc(path_length);
             snprintf(new_path, path_length, "%s%s%s", dest, FS::hasEndSlash(dest) ? "" : "/", src.name.c_str());
             snprintf(activity_message, 1024, "%s %s", lang_strings[STR_UPLOADING], src.name.c_str());
             bytes_to_download = src.file_size;
@@ -1285,7 +1278,7 @@ namespace Actions
                     return 1;
 
                 int path_length = strlen(dest) + entries[i].name.size() + 2;
-                char *new_path = malloc(path_length);
+                char *new_path = (char *)malloc(path_length);
                 snprintf(new_path, path_length, "%s%s%s", dest, FS::hasEndSlash(dest) ? "" : "/", entries[i].name.c_str());
 
                 if (entries[i].isDir)
@@ -1321,7 +1314,7 @@ namespace Actions
         else
         {
             int path_length = strlen(dest) + src.name.size() + 2;
-            char *new_path = malloc(path_length);
+            char *new_path = (char *)malloc(path_length);
             snprintf(new_path, path_length, "%s%s%s", dest, FS::hasEndSlash(dest) ? "" : "/", src.name.c_str());
             snprintf(activity_message, 1024, "%s %s", lang_strings[STR_DOWNLOADING], src.path.c_str());
             ret = DownloadFile(src.path.c_str(), new_path);

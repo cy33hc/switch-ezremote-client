@@ -18,7 +18,7 @@ namespace FS
         return path[strlen(path) - 1] == '/';
     }
 
-    void MkDirs(const std::string &ppath, bool prev = false)
+    void MkDirs(const std::string &ppath, bool prev)
     {
         std::string path = ppath;
         if (!prev)
