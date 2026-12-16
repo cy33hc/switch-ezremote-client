@@ -568,6 +568,34 @@ namespace Actions
         parallel_mutex.unlock();
     }
 
+    // FTP data connections fire the client's transfer callback every
+    // callback-bytes block, which would overwrite the aggregated parallel
+    // progress with this worker's per-chunk counter. Silence the callback
+    // while the worker holds its pooled client and restore it before the
+    // client is released back to the pool.
+    struct FtpXferCallbackGuard
+    {
+        FtpClient *client;
+        FtpCallbackXfer saved;
+
+        FtpXferCallbackGuard(RemoteClient *remote)
+            : client(nullptr), saved(nullptr)
+        {
+            if (remote != nullptr && remote->clientType() == CLIENT_TYPE_FTP)
+            {
+                client = (FtpClient *)remote;
+                saved = client->GetCallbackXferFunction();
+                client->SetCallbackXferFunction(nullptr);
+            }
+        }
+
+        ~FtpXferCallbackGuard()
+        {
+            if (client != nullptr)
+                client->SetCallbackXferFunction(saved);
+        }
+    };
+
     // Producer: claims chunks out of order, downloads them, and publishes each
     // finished chunk to the ordered-write queue. Publishing never waits for
     // the writer - the assignment window guarantees room - so a worker only
@@ -586,6 +614,10 @@ namespace Actions
         }
 
         RemoteClient *client = RemotePool::CurrentClient();
+
+        // Declared after thread_client so the callback is restored before the
+        // pooled client is released back to the pool.
+        FtpXferCallbackGuard xfercb_guard(client);
 
         const uint64_t chunk_size = PARALLEL_DOWNLOAD_CHUNK_SIZE;
         const int attempts = transfer_retries + 1;
