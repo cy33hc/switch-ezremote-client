@@ -82,32 +82,32 @@ namespace FS
 
     FILE *Create(const std::string &path)
     {
-        FILE *fd = fopen(path.c_str(), "w");
+        FILE *fd = fopen(path.c_str(), "wb");
 
         return fd;
     }
 
     FILE *OpenRW(const std::string &path)
     {
-        FILE *fd = fopen(path.c_str(), "w+");
+        FILE *fd = fopen(path.c_str(), "w+b");
         return fd;
     }
 
     FILE *OpenUpdate(const std::string &path)
     {
-        FILE *fd = fopen(path.c_str(), "r+");
+        FILE *fd = fopen(path.c_str(), "r+b");
         return fd;
     }
 
     FILE *OpenRead(const std::string &path)
     {
-        FILE *fd = fopen(path.c_str(), "r");
+        FILE *fd = fopen(path.c_str(), "rb");
         return fd;
     }
 
     FILE *Append(const std::string &path)
     {
-        FILE *fd = fopen(path.c_str(), "a");
+        FILE *fd = fopen(path.c_str(), "ab");
         return fd;
     }
 
@@ -136,7 +136,7 @@ namespace FS
 
     std::vector<char> Load(const std::string &path)
     {
-        FILE *fd = fopen(path.c_str(), "r");
+        FILE *fd = fopen(path.c_str(), "rb");
         if (fd == nullptr)
             return std::vector<char>(0);
 
@@ -219,7 +219,7 @@ namespace FS
 
     void Save(const std::string &path, const void *data, uint32_t size)
     {
-        FILE *fd = fopen(path.c_str(), "w+");
+        FILE *fd = fopen(path.c_str(), "w+b");
         if (fd == nullptr)
             return;
 
