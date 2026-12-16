@@ -47,8 +47,6 @@
 #define DEFAULT_RESUME_FILE_SIZE (100 * 1024 * 1024)
 #define DEFAULT_TRANSFER_RETRIES 3
 #define DEFAULT_PARALLEL_DOWNLOAD_THREADS 2
-// The pool allows 8 checked-out connections per site. The calling download
-// thread holds one, so worker threads are capped below that.
 #define MAX_PARALLEL_DOWNLOAD_THREADS 7
 #define MAX_EDIT_FILE_SIZE 32768
 

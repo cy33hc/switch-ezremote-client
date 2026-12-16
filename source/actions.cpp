@@ -27,6 +27,11 @@
 #include "remote_pool.h"
 
 #define PARALLEL_DOWNLOAD_CHUNK_SIZE (1024 * 1024)
+// Sliding window for the ordered-write queue: at most this many chunks may be
+// in flight (downloading or queued) at once. Workers run ahead of the writer
+// by up to this many chunks, which bounds memory at cap * chunk size while
+// still overlapping downloads with disk writes.
+#define PARALLEL_DOWNLOAD_QUEUE_CHUNKS (2 * MAX_PARALLEL_DOWNLOAD_THREADS)
 
 namespace Actions
 {
@@ -57,16 +62,28 @@ namespace Actions
         FILE *state_file; // shared progress sidecar handle, may be nullptr
     };
 
-    struct ParallelSlot
+    // One downloaded chunk waiting in the ordered-write queue. Nodes form a
+    // singly-linked list sorted by chunk index; the queue owns data until the
+    // writer lands it or the job aborts.
+    struct ParallelPendingChunk
     {
-        ParallelJob *job;
-        std::atomic<bool> done;
+        uint64_t index;
+        uint64_t size;
+        char *data; // malloc'd chunk buffer
+        ParallelPendingChunk *next;
     };
 
     static std::mutex parallel_mutex;
     static uint64_t parallel_progress = 0;
-    static std::mutex parallel_file_mutex;
-    static std::condition_variable parallel_write_cv;
+    // Guards the chunk queue and the sliding window over chunk assignment:
+    // workers may claim at most parallel_queue_cap chunks ahead of the
+    // writer, so publishing a downloaded chunk never waits for room and no
+    // worker ever holds a chunk the writer is blocked on.
+    static std::mutex parallel_queue_mutex;
+    static std::condition_variable parallel_queue_cv;
+    static ParallelPendingChunk *parallel_queue_head;
+    static uint64_t parallel_queue_count;
+    static uint64_t parallel_queue_cap;
     static std::atomic<uint64_t> parallel_next_chunk{0};
     static std::atomic<uint64_t> parallel_next_write{0};
     static std::atomic<bool> parallel_abort{false};
@@ -534,13 +551,13 @@ namespace Actions
         parallel_mutex.unlock();
     }
 
-    // Stops the pipeline and wakes every thread waiting for its write turn.
+    // Stops the pipeline and wakes every thread waiting on the queue.
     static void ParallelStop()
     {
         parallel_abort = true;
-        parallel_file_mutex.lock();
-        parallel_write_cv.notify_all();
-        parallel_file_mutex.unlock();
+        parallel_queue_mutex.lock();
+        parallel_queue_cv.notify_all();
+        parallel_queue_mutex.unlock();
     }
 
     static void ParallelProgressAdd(uint64_t bytes)
@@ -558,16 +575,14 @@ namespace Actions
         parallel_mutex.unlock();
     }
 
+    // Producer: claims chunks out of order, downloads them, and publishes each
+    // finished chunk to the ordered-write queue. Publishing never waits for
+    // the writer - the assignment window guarantees room - so a worker only
+    // ever pauses while the writer is that far behind, and it claims the next
+    // chunk immediately otherwise.
     static void ParallelChunkThread(void *argp)
     {
-        ParallelSlot *slot = (ParallelSlot *)argp;
-        ParallelJob *job = slot->job;
-
-        struct SlotRelease
-        {
-            ParallelSlot *slot;
-            ~SlotRelease() { slot->done.store(true); }
-        } slot_release{slot};
+        ParallelJob *job = (ParallelJob *)argp;
 
         ThreadClient thread_client;
         if (thread_client.held == nullptr)
@@ -580,23 +595,43 @@ namespace Actions
         RemoteClient *client = RemotePool::CurrentClient();
 
         const uint64_t chunk_size = PARALLEL_DOWNLOAD_CHUNK_SIZE;
-        char *buffer = (char *)malloc(chunk_size);
-        if (buffer == nullptr)
-        {
-            ParallelJobError(job, "worker out of memory");
-            ParallelStop();
-            return;
-        }
+        const int attempts = transfer_retries + 1;
+        char *buffer = nullptr; // allocated per chunk; handed to the queue when published
 
-        uint64_t index = parallel_next_chunk.fetch_add(1);
-        if (index < job->num_chunks)
+        while (!stop_activity && !parallel_abort)
         {
+            if (buffer == nullptr)
+            {
+                buffer = (char *)malloc(chunk_size);
+                if (buffer == nullptr)
+                {
+                    ParallelJobError(job, "worker out of memory");
+                    ParallelStop();
+                    break;
+                }
+            }
+
+            uint64_t index;
+            {
+                std::unique_lock<std::mutex> lk(parallel_queue_mutex);
+                // Sliding window: never claim more chunks than the writer can
+                // still absorb, so publishing a downloaded chunk never waits.
+                while (!parallel_abort && !stop_activity &&
+                       parallel_next_chunk.load() - parallel_next_write.load() >= parallel_queue_cap)
+                    parallel_queue_cv.wait_for(lk, std::chrono::milliseconds(250));
+
+                if (parallel_abort || stop_activity)
+                    break;
+
+                index = parallel_next_chunk.fetch_add(1);
+            }
+
+            if (index >= job->num_chunks)
+                break;
+
             uint64_t offset = index * chunk_size;
             uint64_t to_read = MIN(chunk_size, job->total_size - offset);
-            int attempts = transfer_retries + 1;
 
-            // Fetch the chunk with no lock held: this is what overlaps with
-            // the other workers writing the chunks ahead of this one.
             bool downloaded = false;
             for (int attempt = 0; attempt < attempts; attempt++)
             {
@@ -621,49 +656,140 @@ namespace Actions
             if (!downloaded)
             {
                 ParallelStop(); // in-order writes: a missing chunk cannot be skipped
+                break;
             }
-            else
+
+            ParallelProgressAdd(to_read);
+
+            // Publish the chunk to the ordered-write queue. The window
+            // guarantee means there is always room, so this never blocks on
+            // the writer; the worker then claims the next chunk right away.
+            bool published = false;
             {
-                ParallelProgressAdd(to_read);
-
+                std::unique_lock<std::mutex> lk(parallel_queue_mutex);
+                if (!parallel_abort && !stop_activity)
                 {
-                    std::unique_lock<std::mutex> lk(parallel_file_mutex);
-                    while (parallel_next_write.load() < index && !parallel_abort && !stop_activity)
-                        parallel_write_cv.wait_for(lk, std::chrono::milliseconds(250));
-
-                    if (!parallel_abort && !stop_activity && parallel_next_write.load() >= index)
+                    ParallelPendingChunk *node = (ParallelPendingChunk *)malloc(sizeof(ParallelPendingChunk));
+                    if (node != nullptr)
                     {
-                        int wrote = (FS::Seek(job->file, offset) == 0)
-                                        ? FS::Write(job->file, buffer, (uint32_t)to_read)
-                                        : -1;
-                        if (wrote != (int)to_read)
-                        {
-                            ParallelJobError(job, "chunk %llu at %llu: write failed: %s",
-                                             (unsigned long long)index, (unsigned long long)offset, strerror(errno));
-                            parallel_abort = true;
-                            parallel_write_cv.notify_all();
-                        }
-                        else
-                        {
-                            fflush(job->file);
+                        node->index = index;
+                        node->size = to_read;
+                        node->data = buffer;
 
-                            if (job->state_file != nullptr)
-                            {
-                                uint64_t completed = index + 1;
-                                FS::Seek(job->state_file, 0);
-                                fwrite(&completed, sizeof(completed), 1, job->state_file);
-                                fflush(job->state_file);
-                            }
+                        // Keep the queue sorted by index so the writer can
+                        // always pop the next chunk to land.
+                        ParallelPendingChunk **link = &parallel_queue_head;
+                        while (*link != nullptr && (*link)->index < index)
+                            link = &(*link)->next;
+                        node->next = *link;
+                        *link = node;
+                        parallel_queue_count++;
 
-                            parallel_next_write.store(index + 1);
-                            parallel_write_cv.notify_all();
-                        }
+                        buffer = nullptr; // the queue owns the chunk now
+                        published = true;
+                        parallel_queue_cv.notify_all();
                     }
                 }
             }
+
+            if (!published)
+            {
+                if (parallel_abort || stop_activity)
+                    break; // chunk dropped; the writer frees the queue
+
+                ParallelJobError(job, "worker out of memory");
+                ParallelStop();
+                break;
+            }
         }
 
-        free(buffer);
+        free(buffer); // non-null only when the chunk never reached the queue
+    }
+
+    // Consumer: lands the queued chunks strictly in order. It blocks on the
+    // queue until the next chunk to write has been published, then writes it
+    // without holding the lock, so downloads keep flowing while the disk is
+    // busy and the download threads are never held up by write ordering.
+    static void ParallelWriterThread(void *argp)
+    {
+        ParallelJob *job = (ParallelJob *)argp;
+        const uint64_t chunk_size = PARALLEL_DOWNLOAD_CHUNK_SIZE;
+
+        while (!stop_activity && !parallel_abort)
+        {
+            ParallelPendingChunk *node = nullptr;
+            {
+                std::unique_lock<std::mutex> lk(parallel_queue_mutex);
+                while (!parallel_abort && !stop_activity &&
+                       parallel_next_write.load() < job->num_chunks &&
+                       (parallel_queue_head == nullptr ||
+                        parallel_queue_head->index > parallel_next_write.load()))
+                    parallel_queue_cv.wait_for(lk, std::chrono::milliseconds(250));
+
+                if (parallel_abort || stop_activity || parallel_next_write.load() >= job->num_chunks)
+                    break;
+
+                // The list is sorted and nothing below next_write is ever
+                // queued, so the head is exactly the chunk being waited for.
+                node = parallel_queue_head;
+                parallel_queue_head = node->next;
+                parallel_queue_count--;
+            }
+
+            uint64_t index = node->index;
+            uint64_t offset = index * chunk_size;
+
+            int wrote = (FS::Seek(job->file, offset) == 0)
+                            ? FS::Write(job->file, node->data, (uint32_t)node->size)
+                            : -1;
+
+            if (wrote != (int)node->size)
+            {
+                ParallelJobError(job, "chunk %llu at %llu: write failed: %s",
+                                 (unsigned long long)index, (unsigned long long)offset, strerror(errno));
+                free(node->data);
+                free(node);
+                ParallelStop();
+                break;
+            }
+
+            fflush(job->file);
+
+            if (job->state_file != nullptr)
+            {
+                uint64_t completed = index + 1;
+                FS::Seek(job->state_file, 0);
+                fwrite(&completed, sizeof(completed), 1, job->state_file);
+                fflush(job->state_file);
+            }
+
+            free(node->data);
+            free(node);
+
+            parallel_next_write.store(index + 1);
+
+            // The write window just moved: workers paused for room can claim
+            // more chunks.
+            parallel_queue_mutex.lock();
+            parallel_queue_cv.notify_all();
+            parallel_queue_mutex.unlock();
+        }
+
+        // Drop anything still queued so no chunk buffer leaks (abort/stop
+        // paths; on a clean finish the queue is already empty).
+        {
+            std::unique_lock<std::mutex> lk(parallel_queue_mutex);
+            ParallelPendingChunk *node = parallel_queue_head;
+            while (node != nullptr)
+            {
+                ParallelPendingChunk *next = node->next;
+                free(node->data);
+                free(node);
+                node = next;
+            }
+            parallel_queue_head = nullptr;
+            parallel_queue_count = 0;
+        }
     }
 
     static int DownloadFileParallel(const char *src, const char *dest, uint64_t total_size)
@@ -722,7 +848,7 @@ namespace Actions
             FS::Rm(part);
 
             // No pre-allocation pass: the part file starts empty and grows
-            // chunk by chunk as the workers write to it, in order.
+            // chunk by chunk as the writer lands the chunks, in order.
             part_file = FS::Create(part);
             if (part_file == nullptr)
             {
@@ -766,6 +892,10 @@ namespace Actions
         parallel_next_write = start_chunk;
         parallel_abort = false;
 
+        parallel_queue_head = nullptr;
+        parallel_queue_count = 0;
+        parallel_queue_cap = PARALLEL_DOWNLOAD_QUEUE_CHUNKS;
+
         ParallelJob job;
         job.src = src;
         job.total_size = total_size;
@@ -774,74 +904,59 @@ namespace Actions
         job.file = part_file;
         job.state_file = state_file;
 
-        ParallelSlot slots[MAX_PARALLEL_DOWNLOAD_THREADS];
-        for (int i = 0; i < MAX_PARALLEL_DOWNLOAD_THREADS; i++)
-            slots[(size_t)i].job = &job;
-
-        // Round-robin slot recycling: 0 = free, 1 = running, 2 = unusable
-        // (create or start failed, never retried). As soon as a worker marks
-        // its slot done it is reaped and offered to the next spawn, so the
-        // number of active workers stays at num_threads while chunks remain.
-        Thread thread_ids[MAX_PARALLEL_DOWNLOAD_THREADS];
-        unsigned char slot_state[MAX_PARALLEL_DOWNLOAD_THREADS] = {0};
-        uint64_t next_slot = 0;
-        int live = 0;
-
-        while (true)
+        // One writer lands the queued chunks in order; the workers claim and
+        // fetch chunks out of order and publish them to the queue. A worker
+        // that fails to start only costs throughput: the surviving workers
+        // claim every remaining chunk between them.
+        Thread writer_thread;
+        bool writer_ok = false;
+        if (!R_FAILED(threadCreate(&writer_thread, ParallelWriterThread, &job,
+                                   NULL, 0x100000, 0x3B, -2)))
         {
-            while (live < num_threads && parallel_next_chunk.load() < job.num_chunks &&
-                   !parallel_abort && !stop_activity)
-            {
-                int slot = -1;
-                for (int k = 0; k < num_threads; k++)
-                {
-                    int cand = (int)((next_slot + (uint64_t)k) % (uint64_t)num_threads);
-                    if (slot_state[(size_t)cand] == 0)
-                    {
-                        slot = cand;
-                        next_slot = (uint64_t)cand + 1;
-                        break;
-                    }
-                }
-                if (slot < 0)
-                    break;
-
-                slots[(size_t)slot].done.store(false);
-                int res = threadCreate(&thread_ids[slot], ParallelChunkThread, &slots[(size_t)slot],
-                                       NULL, 0x100000, 0x3B, -2);
-                if (R_FAILED(res))
-                {
-                    slot_state[(size_t)slot] = 2;
-                    continue;
-                }
-                res = threadStart(&thread_ids[slot]);
-                if (R_FAILED(res))
-                {
-                    threadClose(&thread_ids[slot]);
-                    slot_state[(size_t)slot] = 2;
-                    continue;
-                }
-                slot_state[(size_t)slot] = 1;
-                live++;
-            }
-
-            if (live == 0)
-                break;
-
-            // Reap the workers that finished so their slots can be reused.
-            for (int k = 0; k < num_threads; k++)
-            {
-                if (slot_state[(size_t)k] == 1 && slots[(size_t)k].done.load())
-                {
-                    threadWaitForExit(&thread_ids[k]);
-                    threadClose(&thread_ids[k]);
-                    slot_state[(size_t)k] = 0;
-                    live--;
-                }
-            }
-
-            svcSleepThread(5 * 1000 * 1000); // 5 ms
+            writer_ok = !R_FAILED(threadStart(&writer_thread));
+            if (!writer_ok)
+                threadClose(&writer_thread);
         }
+
+        if (!writer_ok)
+        {
+            // Without the writer nothing can be landed in order. Fall back to
+            // the single-stream resumable download; the part file, if any,
+            // stays for that path to resume from, while the state file only
+            // describes the parallel layout and is dropped.
+            FS::Close(part_file);
+            if (state_file != nullptr)
+                FS::Close(state_file);
+            FS::Rm(state);
+            return DownloadFileResumable(src, dest, total_size);
+        }
+
+        Thread thread_ids[MAX_PARALLEL_DOWNLOAD_THREADS];
+        int num_workers = 0;
+        for (int i = 0; i < num_threads; i++)
+        {
+            int res = threadCreate(&thread_ids[(size_t)num_workers], ParallelChunkThread, &job,
+                                   NULL, 0x100000, 0x3B, -2);
+            if (R_FAILED(res))
+                continue;
+            res = threadStart(&thread_ids[(size_t)num_workers]);
+            if (R_FAILED(res))
+            {
+                threadClose(&thread_ids[(size_t)num_workers]);
+                continue;
+            }
+            num_workers++;
+        }
+
+        // Workers stop once every chunk has been claimed or the job aborts;
+        // the writer stops once every chunk has landed or the job aborts.
+        for (int i = 0; i < num_workers; i++)
+        {
+            threadWaitForExit(&thread_ids[(size_t)i]);
+            threadClose(&thread_ids[(size_t)i]);
+        }
+        threadWaitForExit(&writer_thread);
+        threadClose(&writer_thread);
 
         FS::Close(part_file);
         if (state_file != nullptr)
