@@ -26,11 +26,10 @@
 #include "zip_util.h"
 #include "remote_pool.h"
 
+#define PARALLEL_DOWNLOAD_CHUNK_SIZE (1024 * 1024)
+
 namespace Actions
 {
-    // Worker-thread connection guard. Action helpers read
-    // RemotePool::CurrentClient(), so a disconnect cannot invalidate the
-    // client while a background operation is running.
     struct ThreadClient
     {
         std::shared_ptr<RemoteClient> held;
@@ -48,8 +47,31 @@ namespace Actions
         }
     };
 
-    // Transfer jobs run on a worker thread. Each job snapshots the overwrite
-    // policy so answering "always overwrite" only affects that job.
+    struct ParallelJob
+    {
+        const char *src;
+        uint64_t total_size;
+        uint64_t num_chunks;
+        char error[256];  // first failure reason, for the status message
+        FILE *file;       // shared part-file handle, opened by the caller
+        FILE *state_file; // shared progress sidecar handle, may be nullptr
+    };
+
+    struct ParallelSlot
+    {
+        ParallelJob *job;
+        std::atomic<bool> done;
+    };
+
+    static std::mutex parallel_mutex;
+    static uint64_t parallel_progress = 0;
+    static std::mutex parallel_file_mutex;
+    static std::condition_variable parallel_write_cv;
+    static std::atomic<uint64_t> parallel_next_chunk{0};
+    static std::atomic<uint64_t> parallel_next_write{0};
+    static std::atomic<bool> parallel_abort{false};
+
+    static char parallel_error[256];
     static thread_local int tls_overwrite_type = -1;
 
     static int GetOverwriteType()
@@ -441,8 +463,6 @@ namespace Actions
             snprintf(retry_message, 256, "%s (%llu B)", lang_strings[STR_RESUMING_DOWNLOAD], (unsigned long long)downloaded);
     }
 
-    // Downloads into "<dest>.part" and resumes from its current size when a
-    // previous attempt was interrupted. The partial file is kept on failure.
     static int DownloadFileResumable(const char *src, const char *dest, uint64_t total_size)
     {
         RemoteClient *client = RemotePool::CurrentClient();
@@ -501,76 +521,6 @@ namespace Actions
         return 0;
     }
 
-    // ---- Parallel chunked download ----
-    //
-    // Splits the file into 1 MB chunks and hands them out, in order, to the
-    // worker threads. Each worker handles exactly one chunk: it downloads it
-    // through its own pooled connection, then writes it into the shared
-    // "<dest>.part" file through one shared FILE*, strictly in chunk order.
-    // The reads and the writes overlap: while one worker holds the part-file
-    // lock and writes its chunk, the others are already fetching the next
-    // chunks from the network.
-    //
-    // The thread slots are recycled round-robin: as soon as a worker
-    // finishes, a replacement is started into the freed slot, so the number
-    // of active workers stays at the configured thread count for the whole
-    // run. Every chunk therefore gets a fresh pooled connection instead of
-    // one connection being stretched over the entire file.
-    //
-    // Because the writes happen in order, the part file always grows
-    // sequentially and needs no pre-allocation pass: every offset is
-    // materialized by the single thread writing it, right before the chunk
-    // lands. The resume state is therefore just one counter - the number of
-    // chunks fully written - persisted in a sidecar state file.
-
-    struct ParallelJob
-    {
-        const char *src;
-        uint64_t total_size;
-        uint64_t num_chunks;
-        char error[256];  // first failure reason, for the status message
-        FILE *file;       // shared part-file handle, opened by the caller
-        FILE *state_file; // shared progress sidecar handle, may be nullptr
-    };
-
-    // One recycled worker slot. The worker marks the slot done when it
-    // returns; the slot's connection is already back in the pool by then
-    // (see the destructor order in ParallelChunkThread), so the replacement
-    // thread can pick the connection up again.
-    struct ParallelSlot
-    {
-        ParallelJob *job;
-        std::atomic<bool> done;
-    };
-
-    // Every block is one HTTP range request (or one FTP REST+RETR / SMB read
-    // sequence), so small blocks pay that per-request setup far too often.
-    // 1 MB matches the largest single write the rest of this client performs
-    // (SMB_CLIENT_BUFFER_SIZE / the curl receive buffer) and keeps the
-    // per-thread buffer small.
-#define PARALLEL_DOWNLOAD_CHUNK_SIZE (1024 * 1024)
-
-    static std::mutex parallel_mutex;
-    static uint64_t parallel_progress = 0;
-
-    // Serializes access to the shared part/state file handles: all threads
-    // write through one FILE each, so seek+write+flush must happen as one
-    // atomic step across threads. It also guards the write-order condition
-    // variable below.
-    static std::mutex parallel_file_mutex;
-    static std::condition_variable parallel_write_cv;
-
-    // Chunk hand-out and write-order counters, plus the pipeline stop flag.
-    // With in-order writes a chunk that cannot be fetched must not be
-    // skipped, so one failed chunk stops the whole run; the next run
-    // resumes from it.
-    static std::atomic<uint64_t> parallel_next_chunk{0};
-    static std::atomic<uint64_t> parallel_next_write{0};
-    static std::atomic<bool> parallel_abort{false};
-
-    // Failure reason of the last parallel download; surfaced by Download().
-    static char parallel_error[256];
-
     static void ParallelJobError(ParallelJob *job, const char *fmt, ...)
     {
         parallel_mutex.lock();
@@ -613,18 +563,12 @@ namespace Actions
         ParallelSlot *slot = (ParallelSlot *)argp;
         ParallelJob *job = slot->job;
 
-        // Declared before the ThreadClient guard so it is destroyed last:
-        // the connection returns to the pool first, and only then is the
-        // slot marked free for its round-robin replacement.
         struct SlotRelease
         {
             ParallelSlot *slot;
             ~SlotRelease() { slot->done.store(true); }
         } slot_release{slot};
 
-        // Each chunk is fetched through its own pooled connection. A failed
-        // acquire means the site is unreachable, which no replacement thread
-        // can work around either, so the run stops instead of cycling.
         ThreadClient thread_client;
         if (thread_client.held == nullptr)
         {
@@ -644,10 +588,6 @@ namespace Actions
             return;
         }
 
-        // One chunk per worker: the orchestrator starts a replacement as
-        // soon as this thread returns. Chunks are handed out in order, so
-        // the write order matches the file order and the part file grows
-        // sequentially.
         uint64_t index = parallel_next_chunk.fetch_add(1);
         if (index < job->num_chunks)
         {
@@ -686,11 +626,6 @@ namespace Actions
             {
                 ParallelProgressAdd(to_read);
 
-                // Write the chunk once every preceding chunk is on disk.
-                // While this worker waits for its turn, the others are
-                // downloading the chunks behind it. The timed wait lets a
-                // user stop be noticed even though stop_activity is not
-                // signalled on the condition variable.
                 {
                     std::unique_lock<std::mutex> lk(parallel_file_mutex);
                     while (parallel_next_write.load() < index && !parallel_abort && !stop_activity)
@@ -712,9 +647,6 @@ namespace Actions
                         {
                             fflush(job->file);
 
-                            // Optional progress sidecar. When it is
-                            // unavailable the download still runs, it just
-                            // cannot resume across runs.
                             if (job->state_file != nullptr)
                             {
                                 uint64_t completed = index + 1;
@@ -752,11 +684,6 @@ namespace Actions
 
         FS::MkDirs(dest_path, true);
 
-        // Resume when a previous parallel run left a valid state file and a
-        // part file holding exactly the chunks it reports. The writes are in
-        // order, so the part file always contains chunks 0..completed-1 and
-        // its size doubles as the resume check - the file is never
-        // pre-allocated to the full size up front.
         uint64_t start_chunk = 0;
         bool resume = false;
         if (FS::GetSize(state) == (int64_t)sizeof(uint64_t))
@@ -937,6 +864,7 @@ namespace Actions
             snprintf(parallel_error, sizeof(parallel_error), "%s", job.error);
         return 0;
     }
+
     // Uploads through "<dest>.part" and resumes from the remote temporary
     // file's current size when the client supports offset writes. The partial
     // remote file is kept on failure.
