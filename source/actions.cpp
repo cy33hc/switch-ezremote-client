@@ -84,6 +84,11 @@ namespace Actions
     static char parallel_error[256];
     static thread_local int tls_overwrite_type = -1;
 
+    // Workers that started and can still make progress. A worker that cannot
+    // get a pooled connection decrements this on its way out; the job aborts
+    // only when the count reaches zero (nobody left to download).
+    static std::atomic<int> parallel_workers_alive{0};
+
     static int GetOverwriteType()
     {
         return tls_overwrite_type >= 0 ? tls_overwrite_type : overwrite_type;
@@ -608,8 +613,14 @@ namespace Actions
         ThreadClient thread_client;
         if (thread_client.held == nullptr)
         {
-            ParallelJobError(job, "no connection available for a worker");
-            ParallelStop();
+            // A worker that cannot get a connection only costs throughput:
+            // the surviving workers claim every remaining chunk between them.
+            // Abort the job only when no worker is left to make progress.
+            if (parallel_workers_alive.fetch_sub(1) == 1)
+            {
+                ParallelJobError(job, "no connection available for a worker");
+                ParallelStop();
+            }
             return;
         }
 
@@ -630,7 +641,8 @@ namespace Actions
                 buffer = (char *)malloc(chunk_size);
                 if (buffer == nullptr)
                 {
-                    ParallelJobError(job, "worker out of memory");
+                    ParallelJobError(job, "worker out of memory (chunk %lluKiB)",
+                                     (unsigned long long)(chunk_size / 1024));
                     ParallelStop();
                     break;
                 }
@@ -722,7 +734,7 @@ namespace Actions
                 if (parallel_abort || stop_activity)
                     break; // chunk dropped; the writer frees the queue
 
-                ParallelJobError(job, "worker out of memory");
+                ParallelJobError(job, "worker out of memory (queue node)");
                 ParallelStop();
                 break;
             }
@@ -916,6 +928,7 @@ namespace Actions
         parallel_next_chunk = start_chunk;
         parallel_next_write = start_chunk;
         parallel_abort = false;
+        parallel_workers_alive.store(0);
 
         parallel_queue_head = nullptr;
         parallel_queue_count = 0;
@@ -960,14 +973,22 @@ namespace Actions
         int num_workers = 0;
         for (int i = 0; i < num_threads; i++)
         {
+            // Claim the worker slot before the thread can run, so a worker
+            // that fails to acquire a connection is accounted for even if it
+            // wins the race against the next iteration.
+            parallel_workers_alive.fetch_add(1);
             int res = threadCreate(&thread_ids[(size_t)num_workers], ParallelChunkThread, &job,
                                    NULL, 0x100000, 0x3B, -2);
             if (R_FAILED(res))
+            {
+                parallel_workers_alive.fetch_sub(1);
                 continue;
+            }
             res = threadStart(&thread_ids[(size_t)num_workers]);
             if (R_FAILED(res))
             {
                 threadClose(&thread_ids[(size_t)num_workers]);
+                parallel_workers_alive.fetch_sub(1);
                 continue;
             }
             num_workers++;

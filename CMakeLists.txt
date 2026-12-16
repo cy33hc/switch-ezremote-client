@@ -21,6 +21,7 @@ include_directories(
   source
   source/pugixml
   third_parties
+  third_parties/dbglogger/include
   ${LIBNSBMP}
 )
 
@@ -58,7 +59,11 @@ add_executable(${TARGET}
   ${IMGUI_DIR}/imgui_tables.cpp
   ${IMGUI_DIR}/imgui_widgets.cpp
   ${IMGUI_DIR}/misc/freetype/imgui_freetype.cpp
+  third_parties/dbglogger/source/dbglogger.c
   )
+
+set_source_files_properties(third_parties/dbglogger/source/dbglogger.c PROPERTIES
+  COMPILE_DEFINITIONS "__SWITCH__;_GNU_SOURCE")
   
 target_compile_features(${TARGET} PUBLIC cxx_std_17)
 target_compile_definitions(${TARGET} PUBLIC

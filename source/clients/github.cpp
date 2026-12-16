@@ -28,6 +28,7 @@ int GithubClient::Connect(const std::string &url, const std::string &username, c
     client->InitSession(true, CHTTPClient::SettingsFlag::NO_FLAGS);
     client->SetCertificateFile(CACERT_FILE);
     client->SetBufferSize(512 * 1024);
+    client->SetStallTimeout(45);
 
     if (Ping())
         this->connected = true;

@@ -6,7 +6,7 @@
 #include "config.h"
 #include "lang.h"
 #include "gui.h"
-// #include "dbglogger.h"
+#include "dbglogger.h"
 
 static SetLanguage lang;
 
@@ -44,8 +44,10 @@ namespace Services
 int main(int argc, char* argv[])
 {
   Services::Init();
-	// dbglogger_init();
-	// dbglogger_log("If you see this you've set up dbglogger correctly.");
+  // dbglogger network logging over UDP multicast (239.255.0.100:30000).
+  // Start the PC listener first, e.g.:
+  //   socat udp4-recv:30000,ip-add-membership=239.255.0.100:0.0.0.0 -
+  // dbglogger_init();
 
   GUI::RenderLoop();
 

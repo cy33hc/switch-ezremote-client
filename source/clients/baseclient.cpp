@@ -48,9 +48,8 @@ int BaseClient::Connect(const std::string &url, const std::string &username, con
     client->SetBasicAuth(username, password);
     client->InitSession(true, CHTTPClient::SettingsFlag::NO_FLAGS);
     client->SetCertificateFile(CACERT_FILE);
-    // The library default is only 16 KB. Use the largest libcurl receive
-    // buffer to keep HTTP/WebDAV downloads close to SMB throughput.
     client->SetBufferSize(512 * 1024);
+    client->SetStallTimeout(45);
 
     if (Ping())
         this->connected = true;

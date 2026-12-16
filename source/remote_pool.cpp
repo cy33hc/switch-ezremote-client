@@ -15,8 +15,6 @@ namespace
     std::map<RemoteClient *, std::string> pool_key;
     std::map<RemoteClient *, std::chrono::steady_clock::time_point> pool_idle_since;
 
-    const size_t POOL_MAX_PER_SITE = 6;
-    const int POOL_MAX_CHECKED_OUT = 8;
     const std::chrono::seconds POOL_IDLE_TIMEOUT(60);
     std::condition_variable pool_cv;
     std::map<std::string, int> pool_checked_out;
