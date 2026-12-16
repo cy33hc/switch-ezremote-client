@@ -42,7 +42,7 @@ public:
     virtual int Connect(const std::string &url, const std::string &username, const std::string &password) = 0;
     virtual int Mkdir(const std::string &path) = 0;
     virtual int Rmdir(const std::string &path, bool recursive) = 0;
-    virtual int Size(const std::string &path, int64_t *size) = 0;
+    virtual int Size(const std::string &path, uint64_t *size) = 0;
     virtual int Get(const std::string &outputfile, const std::string &path, uint64_t offset = 0) = 0;
     virtual int GetRange(const std::string &path, void *buffer, uint64_t size, uint64_t offset) = 0;
     virtual int Put(const std::string &inputfile, const std::string &path, uint64_t offset = 0) = 0;

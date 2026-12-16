@@ -557,7 +557,7 @@ namespace Actions
     {
         parallel_mutex.lock();
         parallel_progress += bytes;
-        bytes_transfered = (int64_t)parallel_progress;
+        bytes_transfered = parallel_progress;
         parallel_mutex.unlock();
     }
 
@@ -878,7 +878,7 @@ namespace Actions
 
         parallel_mutex.lock();
         parallel_progress = already;
-        bytes_transfered = (int64_t)already;
+        bytes_transfered = already;
         parallel_mutex.unlock();
 
         parallel_next_chunk = start_chunk;
@@ -988,8 +988,8 @@ namespace Actions
             if (stop_activity)
                 return 0;
 
-            int64_t remote_size = -1;
-            uint64_t offset = (client->Size(part, &remote_size) && remote_size >= 0) ? (uint64_t)remote_size : 0;
+            uint64_t remote_size = 0;
+            uint64_t offset = client->Size(part, &remote_size) ? remote_size : 0;
             if (offset > total_size)
             {
                 client->Delete(part);
@@ -1009,9 +1009,9 @@ namespace Actions
                     return 0;
                 }
 
-                int64_t after = -1;
-                bool after_ok = client->Size(part, &after) && after >= 0;
-                if ((after_ok && (uint64_t)after == total_size) || (ret && !after_ok))
+                uint64_t after = 0;
+                bool after_ok = client->Size(part, &after);
+                if ((after_ok && after == total_size) || (ret && !after_ok))
                     offset = total_size;
             }
 

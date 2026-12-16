@@ -40,8 +40,8 @@ static char retries_text[16];
 static char parallel_threads_text[16];
 
 bool handle_updates = false;
-int64_t bytes_transfered;
-int64_t bytes_to_download;
+uint64_t bytes_transfered;
+uint64_t bytes_to_download;
 uint64_t prev_tick;
 std::vector<DirEntry> local_files;
 std::vector<DirEntry> remote_files;
@@ -1755,7 +1755,7 @@ namespace Windows
             if (ImGui::BeginPopupModal(lang_strings[STR_VIEW_IMAGE], NULL, ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_AlwaysAutoResize))
             {
                 ImGui::SetCursorPos(ImVec2(0,0));
-                ImGui::Image(texture.id, image_size);
+                ImGui::Image(reinterpret_cast<ImTextureID>(texture.id), image_size);
                 if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
                 {
                     view_image = false;

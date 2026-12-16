@@ -15,7 +15,7 @@ public:
     int Connect(const std::string &url, const std::string &username, const std::string &password);
     int Mkdir(const std::string &path);
     int Rmdir(const std::string &path, bool recursive);
-    int Size(const std::string &path, int64_t *size);
+    int Size(const std::string &path, uint64_t *size);
     int Get(const std::string &outputfile, const std::string &path, uint64_t offset=0);
     int GetRange(const std::string &path, void *buffer, uint64_t size, uint64_t offset);
     int Put(const std::string &inputfile, const std::string &path, uint64_t offset=0);

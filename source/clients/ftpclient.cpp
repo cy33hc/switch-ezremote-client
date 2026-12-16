@@ -327,6 +327,7 @@ bool FtpClient::IsConnected()
 {
 	if (mp_ftphandle)
 		return mp_ftphandle->is_connected;
+	return false;
 }
 
 void FtpClient::ClearHandle()
@@ -1209,7 +1210,7 @@ int FtpClient::Rmdir(const std::string &path, bool recursive)
  *
  * return 1 if successful, 0 otherwise
  */
-int FtpClient::Size(const std::string &path, int64_t *size)
+int FtpClient::Size(const std::string &path, uint64_t *size)
 {
 	char cmd[512];
 	int resp, rv = 1;
@@ -1228,7 +1229,7 @@ int FtpClient::Size(const std::string &path, int64_t *size)
 	else
 	{
 		if (sscanf(mp_ftphandle->response, "%d %ld", &resp, &sz) == 2)
-			*size = sz;
+			*size = (uint64_t)sz;
 		else
 			rv = 0;
 	}
@@ -1237,7 +1238,7 @@ int FtpClient::Size(const std::string &path, int64_t *size)
 
 bool FtpClient::FileExists(const std::string &path)
 {
-	int64_t filesize;
+	uint64_t filesize;
 	return Size(path, &filesize);
 }
 

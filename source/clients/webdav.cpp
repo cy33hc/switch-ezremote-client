@@ -80,7 +80,7 @@ bool WebDAVClient::PropFind(const std::string &path, int depth, CHTTPClient::Htt
     return client->CustomRequest("PROPFIND", encoded_path, headers, res);
 }
 
-int WebDAVClient::Size(const std::string &path, int64_t *size)
+int WebDAVClient::Size(const std::string &path, uint64_t *size)
 {
     CHTTPClient::HttpResponse res;
 
@@ -110,7 +110,7 @@ int WebDAVClient::Size(const std::string &path, int64_t *size)
             auto prop = propstat.select_node("*[local-name()='prop']").node();
             std::string content_length = prop.select_node("*[local-name()='getcontentlength']").node().first_child().value();
 
-            *size = atoll(content_length.c_str());
+            *size = (uint64_t)atoll(content_length.c_str());
             return 1;
         }
     }

@@ -69,7 +69,7 @@ int BaseClient::Rmdir(const std::string &path, bool recursive)
     return 0;
 }
 
-int BaseClient::Size(const std::string &path, int64_t *size)
+int BaseClient::Size(const std::string &path, uint64_t *size)
 {
     CHTTPClient::HeadersMap headers;
     CHTTPClient::HttpResponse res;
@@ -82,7 +82,7 @@ int BaseClient::Size(const std::string &path, int64_t *size)
         {
             std::string content_length = res.mapHeadersLowercase["content-length"];
             if (content_length.length() > 0)
-                *size = atoll(content_length.c_str());
+                *size = (uint64_t)atoll(content_length.c_str());
 
             auto accept_ranges = res.mapHeadersLowercase.find("accept-ranges");
             if (accept_ranges != res.mapHeadersLowercase.end() &&
@@ -105,7 +105,7 @@ int BaseClient::Size(const std::string &path, int64_t *size)
                     std::vector<std::string> range_parts = Util::Split(content_range, "/");
                     if (range_parts.size() == 2)
                     {
-                        *size = atoll(range_parts[1].c_str());
+                        *size = (uint64_t)atoll(range_parts[1].c_str());
                         range_supported = true;
                         return 1;
                     }
@@ -294,7 +294,7 @@ int BaseClient::Head(const std::string &path, void *buffer, uint64_t size)
 
 bool BaseClient::FileExists(const std::string &path)
 {
-    int64_t file_size;
+    uint64_t file_size;
     return Size(path, &file_size);
 }
 

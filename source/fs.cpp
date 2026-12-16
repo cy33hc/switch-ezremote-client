@@ -464,7 +464,13 @@ namespace FS
             return false;
         }
 
-        bytes_to_download = GetSize(from);
+        int64_t total_size = GetSize(from);
+        if (total_size < 0)
+        {
+            Close(src);
+            return false;
+        }
+        bytes_to_download = (uint64_t)total_size;
 
         FILE *dest = Create(to);
         if (!dest)

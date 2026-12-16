@@ -14,8 +14,8 @@
 
 extern int view_mode;
 extern bool handle_updates;
-extern int64_t bytes_transfered;
-extern int64_t bytes_to_download;
+extern uint64_t bytes_transfered;
+extern uint64_t bytes_to_download;
 extern uint64_t prev_tick;
 extern std::vector<DirEntry> local_files;
 extern std::vector<DirEntry> remote_files;

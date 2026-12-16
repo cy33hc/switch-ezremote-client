@@ -243,7 +243,7 @@ namespace ZipUtil
     /*
      * Extract to a file descriptor
      */
-    int extract2fd(struct archive *a, const std::string &pathname, void *fd)
+    int extract2fd(struct archive *a, const std::string &pathname, FILE *fd)
     {
         uint32_t write_len;
         uint32_t current_progress = 0;
@@ -289,7 +289,7 @@ namespace ZipUtil
     void extract_file(struct archive *a, struct archive_entry *e, const std::string &path)
     {
         struct stat sb;
-        void *fd;
+        FILE *fd;
         const char *linkname;
 
         /* look for existing file of same name */
