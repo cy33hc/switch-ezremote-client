@@ -23,9 +23,6 @@ char app_ver[6];
 char last_site[32];
 char display_site[32];
 char language[128];
-int resume_file_size;
-int transfer_retries;
-int parallel_download_threads;
 int max_edit_file_size;
 std::vector<std::string> sites;
 std::map<std::string, RemoteSettings> site_settings;
@@ -98,25 +95,6 @@ namespace CONFIG
         max_edit_file_size = ReadInt(CONFIG_GLOBAL, CONFIG_MAX_EDIT_FILE_SIZE, MAX_EDIT_FILE_SIZE);
         WriteInt(CONFIG_GLOBAL, CONFIG_MAX_EDIT_FILE_SIZE, max_edit_file_size);
 
-        resume_file_size = ReadInt(CONFIG_GLOBAL, CONFIG_RESUME_FILE_SIZE, DEFAULT_RESUME_FILE_SIZE);
-        if (resume_file_size < 0)
-            resume_file_size = DEFAULT_RESUME_FILE_SIZE;
-        WriteInt(CONFIG_GLOBAL, CONFIG_RESUME_FILE_SIZE, resume_file_size);
-
-        transfer_retries = ReadInt(CONFIG_GLOBAL, CONFIG_TRANSFER_RETRIES, DEFAULT_TRANSFER_RETRIES);
-        if (transfer_retries < 0)
-            transfer_retries = DEFAULT_TRANSFER_RETRIES;
-        else if (transfer_retries > 20)
-            transfer_retries = 20;
-        WriteInt(CONFIG_GLOBAL, CONFIG_TRANSFER_RETRIES, transfer_retries);
-
-        parallel_download_threads = ReadInt(CONFIG_GLOBAL, CONFIG_PARALLEL_DOWNLOAD_THREADS, DEFAULT_PARALLEL_DOWNLOAD_THREADS);
-        if (parallel_download_threads < 1)
-            parallel_download_threads = DEFAULT_PARALLEL_DOWNLOAD_THREADS;
-        else if (parallel_download_threads > MAX_PARALLEL_DOWNLOAD_THREADS)
-            parallel_download_threads = MAX_PARALLEL_DOWNLOAD_THREADS;
-        WriteInt(CONFIG_GLOBAL, CONFIG_PARALLEL_DOWNLOAD_THREADS, parallel_download_threads);
-
         for (int i = 0; i < sites.size(); i++)
         {
             RemoteSettings setting;
@@ -147,6 +125,25 @@ namespace CONFIG
 
             sprintf(setting.http_server_type, "%s", ReadString(sites[i].c_str(), CONFIG_REMOTE_HTTP_SERVER_TYPE, HTTP_SERVER_APACHE));
             WriteString(sites[i].c_str(), CONFIG_REMOTE_HTTP_SERVER_TYPE, setting.http_server_type);
+
+            setting.resume_file_size = ReadInt(sites[i].c_str(), CONFIG_RESUME_FILE_SIZE, DEFAULT_RESUME_FILE_SIZE);
+            if (setting.resume_file_size < 0)
+                setting.resume_file_size = DEFAULT_RESUME_FILE_SIZE;
+            WriteInt(sites[i].c_str(), CONFIG_RESUME_FILE_SIZE, setting.resume_file_size);
+
+            setting.transfer_retries = ReadInt(sites[i].c_str(), CONFIG_TRANSFER_RETRIES, DEFAULT_TRANSFER_RETRIES);
+            if (setting.transfer_retries < 0)
+                setting.transfer_retries = DEFAULT_TRANSFER_RETRIES;
+            else if (setting.transfer_retries > 20)
+                setting.transfer_retries = 20;
+            WriteInt(sites[i].c_str(), CONFIG_TRANSFER_RETRIES, setting.transfer_retries);
+
+            setting.parallel_download_threads = ReadInt(sites[i].c_str(), CONFIG_PARALLEL_DOWNLOAD_THREADS, DEFAULT_PARALLEL_DOWNLOAD_THREADS);
+            if (setting.parallel_download_threads < 1)
+                setting.parallel_download_threads = DEFAULT_PARALLEL_DOWNLOAD_THREADS;
+            else if (setting.parallel_download_threads > MAX_PARALLEL_DOWNLOAD_THREADS)
+                setting.parallel_download_threads = MAX_PARALLEL_DOWNLOAD_THREADS;
+            WriteInt(sites[i].c_str(), CONFIG_PARALLEL_DOWNLOAD_THREADS, setting.parallel_download_threads);
 
             SetClientType(&setting);
             site_settings.insert(std::make_pair(sites[i], setting));
@@ -180,6 +177,9 @@ namespace CONFIG
         WriteString(last_site, CONFIG_REMOTE_SERVER_USER, remote_settings->username);
         WriteString(last_site, CONFIG_REMOTE_SERVER_PASSWORD, encrypted_password.c_str());
         WriteString(last_site, CONFIG_REMOTE_HTTP_SERVER_TYPE, remote_settings->http_server_type);
+        WriteInt(last_site, CONFIG_RESUME_FILE_SIZE, remote_settings->resume_file_size);
+        WriteInt(last_site, CONFIG_TRANSFER_RETRIES, remote_settings->transfer_retries);
+        WriteInt(last_site, CONFIG_PARALLEL_DOWNLOAD_THREADS, remote_settings->parallel_download_threads);
         WriteString(CONFIG_GLOBAL, CONFIG_LAST_SITE, last_site);
         WriteIniFile(CONFIG_INI_FILE);
         CloseIniFile();
@@ -190,9 +190,12 @@ namespace CONFIG
         OpenIniFile(CONFIG_INI_FILE);
 
         WriteString(CONFIG_GLOBAL, CONFIG_LANGUAGE, language);
-        WriteInt(CONFIG_GLOBAL, CONFIG_RESUME_FILE_SIZE, resume_file_size);
-        WriteInt(CONFIG_GLOBAL, CONFIG_TRANSFER_RETRIES, transfer_retries);
-        WriteInt(CONFIG_GLOBAL, CONFIG_PARALLEL_DOWNLOAD_THREADS, parallel_download_threads);
+        // Resume size, retries and parallel download threads are per server,
+        // so persist them for the current site as well (the settings popup
+        // edits them).
+        WriteInt(last_site, CONFIG_RESUME_FILE_SIZE, remote_settings->resume_file_size);
+        WriteInt(last_site, CONFIG_TRANSFER_RETRIES, remote_settings->transfer_retries);
+        WriteInt(last_site, CONFIG_PARALLEL_DOWNLOAD_THREADS, remote_settings->parallel_download_threads);
 
         WriteIniFile(CONFIG_INI_FILE);
         CloseIniFile();

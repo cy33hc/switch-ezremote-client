@@ -1633,16 +1633,18 @@ namespace Windows
                     ImGui::EndCombo();
                 }
 
+                ImGui::TextColored(colors[ImGuiCol_ButtonHovered], "%s", lang_strings[STR_SERVER]);
+                ImGui::Separator();
                 ImGui::SetCursorPosX(posX + 5);
                 ImGui::Text("%s", lang_strings[STR_RESUME_FILE_SIZE]);
                 ImGui::SameLine();
                 ImGui::SetCursorPosX(posX + 460);
                 char size_value[32];
-                sprintf(size_value, "%d MB##resumesize", resume_file_size / (1024 * 1024));
+                sprintf(size_value, "%d MB##resumesize", remote_settings->resume_file_size / (1024 * 1024));
                 if (ImGui::Button(size_value, ImVec2(200, 0)))
                 {
                     ResetImeCallbacks();
-                    sprintf(resume_size_text, "%d", resume_file_size / (1024 * 1024));
+                    sprintf(resume_size_text, "%d", remote_settings->resume_file_size / (1024 * 1024));
                     ime_single_field = resume_size_text;
                     ime_field_size = 9;
                     ime_callback = SingleValueImeCallback;
@@ -1656,11 +1658,11 @@ namespace Windows
                 ImGui::SameLine();
                 ImGui::SetCursorPosX(posX + 460);
                 char retries_value[32];
-                sprintf(retries_value, "%d##retries", transfer_retries);
+                sprintf(retries_value, "%d##retries", remote_settings->transfer_retries);
                 if (ImGui::Button(retries_value, ImVec2(200, 0)))
                 {
                     ResetImeCallbacks();
-                    sprintf(retries_text, "%d", transfer_retries);
+                    sprintf(retries_text, "%d", remote_settings->transfer_retries);
                     ime_single_field = retries_text;
                     ime_field_size = 3;
                     ime_callback = SingleValueImeCallback;
@@ -1674,11 +1676,11 @@ namespace Windows
                 ImGui::SameLine();
                 ImGui::SetCursorPosX(posX + 460);
                 char parallel_value[32];
-                sprintf(parallel_value, "%d##parallel", parallel_download_threads);
+                sprintf(parallel_value, "%d##parallel", remote_settings->parallel_download_threads);
                 if (ImGui::Button(parallel_value, ImVec2(200, 0)))
                 {
                     ResetImeCallbacks();
-                    sprintf(parallel_threads_text, "%d", parallel_download_threads);
+                    sprintf(parallel_threads_text, "%d", remote_settings->parallel_download_threads);
                     ime_single_field = parallel_threads_text;
                     ime_field_size = 3;
                     ime_callback = SingleValueImeCallback;
@@ -2197,7 +2199,7 @@ namespace Windows
             mb = 0;
         if (mb > 2000)
             mb = 2000;
-        resume_file_size = (int)(mb * 1024 * 1024);
+        remote_settings->resume_file_size = (int)(mb * 1024 * 1024);
     }
 
     void AfterRetriesCallback(int ime_result)
@@ -2207,7 +2209,7 @@ namespace Windows
             retries = 0;
         if (retries > 20)
             retries = 20;
-        transfer_retries = retries;
+        remote_settings->transfer_retries = retries;
     }
 
     void AfterParallelThreadsCallback(int ime_result)
@@ -2217,7 +2219,7 @@ namespace Windows
             threads = 1;
         if (threads > MAX_PARALLEL_DOWNLOAD_THREADS)
             threads = MAX_PARALLEL_DOWNLOAD_THREADS;
-        parallel_download_threads = threads;
+        remote_settings->parallel_download_threads = threads;
     }
 
     void AfterExtractFolderCallback(int ime_result)

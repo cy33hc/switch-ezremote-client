@@ -58,6 +58,9 @@ struct RemoteSettings
     char password[512];
     char http_server_type[24];
     ClientType type;
+    int parallel_download_threads;
+    int resume_file_size;
+    int transfer_retries;
 };
 
 extern bool swap_xo;
@@ -73,9 +76,6 @@ extern char app_ver[6];
 extern char last_site[32];
 extern char display_site[32];
 extern char language[128];
-extern int resume_file_size;
-extern int transfer_retries;
-extern int parallel_download_threads;
 extern RemoteSettings *remote_settings;
 extern RemoteClient *remoteclient;
 extern int max_edit_file_size;
@@ -88,4 +88,3 @@ namespace CONFIG
     void SaveGlobalConfig();
 }
 #endif
-

@@ -478,7 +478,7 @@ namespace Actions
         RemoteClient *client = RemotePool::CurrentClient();
         std::string dest_path = dest;
         std::string part = PartialPath(dest_path);
-        int attempts = transfer_retries + 1;
+        int attempts = remote_settings->transfer_retries + 1;
 
         int64_t existing_part = FS::GetSize(part);
         if (existing_part > 0 && (uint64_t)existing_part < total_size)
@@ -523,7 +523,7 @@ namespace Actions
 
             if (attempt + 1 < attempts)
             {
-                SetRetryMessage(attempt + 1, transfer_retries);
+                SetRetryMessage(attempt + 1, remote_settings->transfer_retries);
                 svcSleepThread(1000000000ull);
             }
         }
@@ -620,7 +620,7 @@ namespace Actions
         FtpXferCallbackGuard xfercb_guard(client);
 
         const uint64_t chunk_size = PARALLEL_DOWNLOAD_CHUNK_SIZE;
-        const int attempts = transfer_retries + 1;
+        const int attempts = remote_settings->transfer_retries + 1;
         char *buffer = nullptr; // allocated per chunk; handed to the queue when published
 
         while (!stop_activity && !parallel_abort)
@@ -673,7 +673,7 @@ namespace Actions
                                  (unsigned long long)index, (unsigned long long)offset, client->LastResponse());
                 if (attempt + 1 < attempts)
                 {
-                    ParallelSetRetryMessage(attempt + 1, transfer_retries);
+                    ParallelSetRetryMessage(attempt + 1, remote_settings->transfer_retries);
                     svcSleepThread(1000000000ull);
                 }
             }
@@ -824,7 +824,7 @@ namespace Actions
         std::string state = part + ".state";
         parallel_error[0] = '\0';
 
-        int num_threads = parallel_download_threads;
+        int num_threads = remote_settings->parallel_download_threads;
         if (num_threads < 1)
             num_threads = 1;
         if (num_threads > MAX_PARALLEL_DOWNLOAD_THREADS)
@@ -1012,7 +1012,7 @@ namespace Actions
     {
         RemoteClient *client = RemotePool::CurrentClient();
         std::string part = PartialPath(dest);
-        int attempts = transfer_retries + 1;
+        int attempts = remote_settings->transfer_retries + 1;
         retry_message[0] = '\0';
 
         for (int attempt = 0; attempt < attempts; attempt++)
@@ -1072,7 +1072,7 @@ namespace Actions
 
             if (attempt + 1 < attempts)
             {
-                SetRetryMessage(attempt + 1, transfer_retries);
+                SetRetryMessage(attempt + 1, remote_settings->transfer_retries);
                 svcSleepThread(1000000000ull);
             }
         }
@@ -1112,7 +1112,7 @@ namespace Actions
             sprintf(activity_message, "%s %s\n", lang_strings[STR_UPLOADING], src);
 
             int64_t local_size = FS::GetSize(src);
-            if (local_size > (int64_t)resume_file_size &&
+            if (local_size > (int64_t)remote_settings->resume_file_size &&
                 RemotePool::CurrentClient()->SupportsResumeUpload(dest))
                 return UploadFileResumable(src, dest, (uint64_t)local_size);
 
@@ -1280,10 +1280,10 @@ namespace Actions
         {
             prev_tick = Util::GetTick();
             sprintf(activity_message, "%s %s\n", lang_strings[STR_DOWNLOADING], src);
-            if (bytes_to_download > (int64_t)resume_file_size && bytes_to_download > 0 &&
+            if (bytes_to_download > (int64_t)remote_settings->resume_file_size && bytes_to_download > 0 &&
                 RemotePool::CurrentClient()->SupportsRange(src))
             {
-                if (parallel_download_threads > 1)
+                if (remote_settings->parallel_download_threads > 1)
                     return DownloadFileParallel(src, dest, (uint64_t)bytes_to_download);
                 return DownloadFileResumable(src, dest, (uint64_t)bytes_to_download);
             }
