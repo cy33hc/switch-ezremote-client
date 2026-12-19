@@ -192,6 +192,29 @@ namespace
         sink->written += len;
         return len;
     }
+
+    // Streams a range response body straight into the caller's callback: each
+    // received block is forwarded as it arrives instead of being accumulated,
+    // so a large range never buffers the whole body in memory.
+    struct RangeStreamSink
+    {
+        void *ctx;
+        RangeStreamCallback cb;
+        uint64_t capacity;
+        uint64_t received;
+    };
+
+    size_t RangeStreamWriteCallback(void *ptr, size_t size, size_t nmemb, void *userdata)
+    {
+        RangeStreamSink *sink = (RangeStreamSink *)userdata;
+        uint64_t len = (uint64_t)size * nmemb;
+        if (sink->received + len > sink->capacity)
+            return 0; // more data than the range asked for: abort
+        if (sink->cb(sink->ctx, ptr, len) != (int)len)
+            return 0; // the consumer aborted the transfer
+        sink->received += len;
+        return (size_t)len;
+    }
 }
 
 int BaseClient::GetRange(const std::string &path, void *buffer, uint64_t size, uint64_t offset)
@@ -236,6 +259,62 @@ int BaseClient::GetRange(const std::string &path, void *buffer, uint64_t size, u
     }
 
     return 1;
+}
+
+int BaseClient::GetRangeStreamUrl(const std::string &url, void *ctx, uint64_t offset, uint64_t size, RangeStreamCallback cb)
+{
+    if (size == 0)
+        return 1;
+
+    CHTTPClient::HttpResponse res;
+    CHTTPClient::HeadersMap headers;
+
+    char range_header[128];
+    sprintf(range_header, "bytes=%llu-%llu", offset, offset + size - 1);
+    headers["Range"] = range_header;
+
+    RangeStreamSink sink;
+    sink.ctx = ctx;
+    sink.cb = cb;
+    sink.capacity = size;
+    sink.received = 0;
+
+    // Keep any progress callback previously installed by Get() on this
+    // (possibly pooled) client from writing chunk progress into the global
+    // bytes_transfered while this range request runs.
+    client->SetProgressFnCallback(&range_progress_sink, DownloadProgressCallback);
+
+    if (!client->Get(url, headers, res, (void *)RangeStreamWriteCallback, &sink))
+    {
+        sprintf(this->response, "%s", res.errMessage.c_str());
+        return 0;
+    }
+
+    if (offset > 0 && res.iCode != 206)
+    {
+        // The server ignored the Range request and answered with the whole
+        // file. The streamed bytes are not the requested range.
+        sprintf(this->response, "%d - %s", res.iCode, lang_strings[STR_FAIL_DOWNLOAD_MSG]);
+        return 0;
+    }
+
+    if (sink.received != size)
+    {
+        // Short read: the requested range was not fully delivered.
+        sprintf(this->response, "%s", lang_strings[STR_FAIL_DOWNLOAD_MSG]);
+        return 0;
+    }
+
+    return 1;
+}
+
+int BaseClient::GetRangeStream(const std::string &path, void *ctx, uint64_t offset, uint64_t size, RangeStreamCallback cb)
+{
+    if (size == 0)
+        return 1;
+
+    std::string encoded_url = this->host_url + CHTTPClient::EncodeUrl(GetFullPath(path));
+    return GetRangeStreamUrl(encoded_url, ctx, offset, size, cb);
 }
 
 int BaseClient::Put(const std::string &inputfile, const std::string &path, uint64_t offset)

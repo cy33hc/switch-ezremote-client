@@ -18,6 +18,7 @@ public:
     int Size(const std::string &path, uint64_t *size);
     int Get(const std::string &outputfile, const std::string &path, uint64_t offset=0);
     int GetRange(const std::string &path, void *buffer, uint64_t size, uint64_t offset);
+    int GetRangeStream(const std::string &path, void *ctx, uint64_t offset, uint64_t size, RangeStreamCallback cb);
     int Put(const std::string &inputfile, const std::string &path, uint64_t offset=0);
     int Rename(const std::string &src, const std::string &dst);
     int Delete(const std::string &path);
@@ -58,6 +59,11 @@ protected:
     // progress into the global bytes_transfered during GetRange() too.
     // Redirecting to this member keeps range requests from clobbering it.
     int64_t range_progress_sink;
+
+    // Streams [offset, offset + size) of an already-resolved URL into cb as
+    // the bytes arrive. Subclasses with custom URL resolution (e.g. GitHub
+    // release assets) reuse this instead of GetRangeStream.
+    int GetRangeStreamUrl(const std::string &url, void *ctx, uint64_t offset, uint64_t size, RangeStreamCallback cb);
 };
 
 #endif

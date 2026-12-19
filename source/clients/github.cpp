@@ -144,6 +144,27 @@ int GithubClient::Head(const std::string &path, void *buffer, uint64_t size)
     return 0;
 }
 
+int GithubClient::GetRangeStream(const std::string &path, void *ctx, uint64_t offset, uint64_t size, RangeStreamCallback cb)
+{
+    if (size == 0)
+        return 1;
+
+    if (!ParseReleases())
+        return 0;
+
+    std::vector<std::string> path_parts = Util::Split(path, "/");
+
+    if (path_parts.size() != 2)
+    {
+        return 0;
+    }
+
+    // Release assets live at their own download URLs, not under the base
+    // path, so stream through GetRangeStreamUrl with the resolved asset URL.
+    std::string encoded_url = this->m_download_url + CHTTPClient::EncodeUrl(m_assets[path_parts[0]][path_parts[1]].url);
+    return GetRangeStreamUrl(encoded_url, ctx, offset, size, cb);
+}
+
 int GithubClient::Get(const std::string &outputfile, const std::string &path, uint64_t offset)
 {
     if (!ParseReleases())

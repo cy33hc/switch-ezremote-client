@@ -1291,6 +1291,51 @@ int FtpClient::GetRange(const std::string &path, void *buffer, uint64_t size, ui
 
 }
 
+int FtpClient::GetRangeStream(const std::string &path, void *ctx, uint64_t offset, uint64_t size, RangeStreamCallback cb)
+{
+	if (size == 0)
+		return 1;
+
+	// One data connection for the whole range: REST to the offset, then
+	// stream the response through the callback instead of buffering it.
+	ftphandle *nData;
+	mp_ftphandle->offset = offset;
+	if (!FtpAccess(path, FtpClient::fileread, FtpClient::transfermode::image, mp_ftphandle, &nData))
+	{
+		mp_ftphandle->offset = 0;
+		return 0;
+	}
+
+	char buf[8192];
+	int l;
+	uint64_t remaining = size;
+	bool overflow = false;
+	int ret = 1;
+	while (remaining > 0 && (l = FtpRead(buf, (int)sizeof(buf), nData)) > 0)
+	{
+		uint64_t take = MIN((uint64_t)l, remaining);
+		if (cb(ctx, buf, take) != (int)take)
+		{
+			ret = 0; // the consumer aborted the transfer
+			break;
+		}
+		remaining -= take;
+		if ((uint64_t)l > take)
+		{
+			overflow = true; // the server sent past the requested range
+			break;
+		}
+	}
+
+	FtpClose(nData);
+	mp_ftphandle->offset = 0;
+
+	if (remaining > 0 || overflow)
+		ret = 0; // short read or overrun: the range was not cleanly delivered
+
+	return ret;
+}
+
 /*
  * FtpPut - issue a PUT command and send data from input
  *

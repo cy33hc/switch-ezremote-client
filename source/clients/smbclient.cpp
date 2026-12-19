@@ -289,6 +289,55 @@ int SmbClient::GetRange(void *fp, void *buffer, uint64_t size, uint64_t offset)
 	return 1;
 }
 
+int SmbClient::GetRangeStream(const std::string &ppath, void *ctx, uint64_t offset, uint64_t size, RangeStreamCallback cb)
+{
+	if (size == 0)
+		return 1;
+
+	std::string path = std::string(ppath);
+	path = Util::Trim(path, "/");
+
+	// One open handle for the whole range, read sequentially, instead of
+	// re-querying the size and reopening the file for every block.
+	struct smb2fh *in = smb2_open(smb2, path.c_str(), O_RDONLY);
+	if (in == NULL)
+	{
+		return 0;
+	}
+
+	smb2_lseek(smb2, in, offset, SEEK_SET, NULL);
+
+	uint8_t *buff = (uint8_t *)malloc(SMB_CLIENT_BUFFER_SIZE);
+	if (buff == NULL)
+	{
+		smb2_close(smb2, in);
+		return 0;
+	}
+
+	uint64_t remaining = size;
+	int ret = 1;
+	while (remaining > 0)
+	{
+		uint32_t to_read = (uint32_t)MIN(remaining, (uint64_t)SMB_CLIENT_BUFFER_SIZE);
+		int count = smb2_read(smb2, in, buff, to_read);
+		if (count <= 0)
+		{
+			ret = 0; // short read: the range was not fully delivered
+			break;
+		}
+		if (cb(ctx, buff, (uint64_t)count) != (int)count)
+		{
+			ret = 0; // the consumer aborted the transfer
+			break;
+		}
+		remaining -= (uint64_t)count;
+	}
+
+	free(buff);
+	smb2_close(smb2, in);
+	return ret;
+}
+
 int SmbClient::Copy(const std::string &ffrom, const std::string &tto)
 {
 	snprintf(response, 1023, "%s", lang_strings[STR_UNSUPPORTED_OPERATION_MSG]);
