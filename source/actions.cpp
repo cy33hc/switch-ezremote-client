@@ -36,7 +36,10 @@
 
 // Resume sidecar format. The version, partition count and file size must all
 // match the current configuration, otherwise the sidecar - and the part file -
-// is discarded and the download starts over.
+// is discarded and the download starts over. Its presence also marks the part
+// file as a parallel-download leftover: a parallel run always writes one, so a
+// part file without a sidecar is a contiguous prefix from a single-stream run
+// and can seed a parallel run with a different thread count.
 #define PARALLEL_STATE_MAGIC 0x455A5044u // "EZPD"
 #define PARALLEL_STATE_VERSION 1u
 
@@ -540,7 +543,18 @@ namespace Actions
         RemoteClient *client = RemotePool::CurrentClient();
         std::string dest_path = dest;
         std::string part = PartialPath(dest_path);
+        std::string state_path = part + ".state";
         int attempts = remote_settings->transfer_retries + 1;
+
+        // A part file left behind by a parallel download holds scattered
+        // pieces rather than a contiguous prefix, so its size is not a valid
+        // resume offset here. Drop it together with its sidecar and start
+        // over.
+        if (FS::FileExists(state_path))
+        {
+            FS::Rm(state_path);
+            FS::Rm(part);
+        }
 
         int64_t existing_part = FS::GetSize(part);
         if (existing_part > 0 && (uint64_t)existing_part < total_size)
@@ -1094,9 +1108,10 @@ namespace Actions
         ParallelState st;
         memset(&st, 0, sizeof(st));
         bool resume = false;
+        bool sidecar_present = FS::FileExists(state_path);
         uint64_t state_sum = 0;
 
-        if (FS::GetSize(state_path) == (int64_t)sizeof(ParallelState))
+        if (sidecar_present && FS::GetSize(state_path) == (int64_t)sizeof(ParallelState))
         {
             FILE *f = FS::OpenRead(state_path);
             if (f != nullptr)
@@ -1159,30 +1174,86 @@ namespace Actions
 
         if (!resume)
         {
-            FS::Rm(state_path);
-            FS::Rm(part);
-            memset(&st, 0, sizeof(st));
+            // Without a usable sidecar, a leftover part file is a contiguous
+            // prefix from a single-stream resumable run (a parallel run always
+            // leaves a sidecar behind). Derive this run's partition progress
+            // from it: partitions the prefix already covers need no download
+            // and the rest resume from the prefix end.
+            int64_t on_disk = FS::GetSize(part);
+            uint64_t prefix = on_disk > 0 ? (uint64_t)on_disk : 0;
 
-            part_file = FS::Create(part);
-            if (part_file == nullptr)
+            if (sidecar_present)
             {
-                // The filesystem would not hold a new file. Fall back to the
-                // single-stream resumable download.
-                return DownloadFileResumable(src, dest, total_size);
+                // Leftover of a parallel run whose layout this run cannot
+                // reuse (different thread count, changed remote size, or a
+                // torn sidecar). Its pieces landed out of order, so the part
+                // file is not a contiguous prefix: discard both and start
+                // over.
+                FS::Rm(state_path);
+                FS::Rm(part);
+                prefix = 0;
+            }
+            else if (prefix > 0 && prefix == total_size)
+            {
+                // A finished single-stream download whose rename never ran.
+                retry_message[0] = '\0';
+                return FS::Move(part, dest_path) ? 1 : 0;
+            }
+            else if (prefix > total_size)
+            {
+                // Stale prefix from a larger earlier version of the file:
+                // discard it, matching the single-stream resume path.
+                FS::Rm(part);
+                prefix = 0;
             }
 
-            // Write the zeroed state file.
+            memset(&st, 0, sizeof(st));
             st.magic = PARALLEL_STATE_MAGIC;
             st.version = PARALLEL_STATE_VERSION;
             st.num_parts = (uint32_t)num_threads;
             st.total_size = total_size;
-            FILE *f = FS::Create(state_path);
-            if (f != nullptr)
+
+            state_sum = 0;
+            if (prefix > 0)
             {
-                fwrite(&st, sizeof(st), 1, f);
-                fflush(f);
-                FS::Close(f);
+                for (int i = 0; i < num_threads; i++)
+                {
+                    uint64_t pstart = (uint64_t)i * part_size;
+                    uint64_t pend = MIN(pstart + part_size, total_size);
+                    uint64_t covered = prefix >= pend ? pend - pstart
+                                                      : (prefix > pstart ? prefix - pstart : 0);
+                    st.landed[i] = covered;
+                    state_sum += covered;
+                }
+                part_file = FS::OpenUpdate(part);
             }
+            else
+            {
+                part_file = FS::Create(part);
+            }
+
+            if (part_file == nullptr)
+            {
+                // The part file cannot be reused or created. Fall back to the
+                // single-stream resumable download.
+                FS::Rm(state_path);
+                FS::Rm(part);
+                return DownloadFileResumable(src, dest, total_size);
+            }
+
+            // The sidecar is mandatory: every parallel run must leave one
+            // behind, otherwise a later run cannot tell scattered pieces from
+            // a contiguous prefix.
+            FILE *f = FS::Create(state_path);
+            if (f == nullptr)
+            {
+                FS::Close(part_file);
+                FS::Rm(part);
+                return DownloadFileResumable(src, dest, total_size);
+            }
+            fwrite(&st, sizeof(st), 1, f);
+            fflush(f);
+            FS::Close(f);
         }
 
         if (part_file == nullptr)
@@ -1193,7 +1264,9 @@ namespace Actions
 
         FILE *state_file = FS::OpenUpdate(state_path);
 
-        uint64_t already = resume ? state_sum : 0;
+        // The sidecar (or the converted single-stream prefix) accounts for
+        // the bytes already on disk.
+        uint64_t already = state_sum;
 
         if (already > 0)
             SetResumeMessage(already);
