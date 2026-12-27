@@ -1,6 +1,9 @@
 #include <switch.h>
 #include "string.h"
 #include "stdio.h"
+#include <ctype.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include "config.h"
 #include "util.h"
 #include "lang.h"
@@ -242,11 +245,38 @@ namespace Lang
 			}
 		}
 
-		FILE *config = fopen(langFile, "r");
-		if (config)
+		int config = open(langFile, O_RDONLY);
+		if (config >= 0)
 		{
-			while (EOF != fscanf(config, "%[^=]=%[^\n]\n", identifier, buffer))
+			// Read the whole file, then parse identifier=value pairs from it.
+			std::string content;
+			char chunk[4096];
+			ssize_t n;
+			while ((n = read(config, chunk, sizeof(chunk))) > 0)
+				content.append(chunk, (size_t)n);
+			close(config);
+
+			const char *pos = content.c_str();
+			const char *end = pos + content.size();
+			while (pos < end)
 			{
+				const char *eq = strchr(pos, '=');
+				if (eq == nullptr)
+					break;
+				size_t id_len = (size_t)(eq - pos);
+				if (id_len >= LANG_ID_SIZE)
+					id_len = LANG_ID_SIZE - 1;
+				memcpy(identifier, pos, id_len);
+				identifier[id_len] = 0;
+
+				const char *nl = strchr(eq + 1, '\n');
+				const char *val_end = (nl != nullptr) ? nl : end;
+				size_t val_len = (size_t)(val_end - (eq + 1));
+				if (val_len >= LANG_STR_SIZE)
+					val_len = LANG_STR_SIZE - 1;
+				memcpy(buffer, eq + 1, val_len);
+				buffer[val_len] = 0;
+
 				for (int i = 0; i < LANG_STRINGS_NUM; i++)
 				{
 					if (strcmp(lang_identifiers[i], identifier) == 0)
@@ -263,8 +293,10 @@ namespace Lang
 						strcpy(lang_strings[i], buffer);
 					}
 				}
+				pos = val_end;
+				while (pos < end && isspace((unsigned char)*pos))
+					pos++;
 			}
-			fclose(config);
 		}
 
 		char buf[12];

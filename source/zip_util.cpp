@@ -48,8 +48,8 @@ namespace ZipUtil
         archive_write_header(a, entry);
 
         // Open file to add
-        FILE *fd = FS::OpenRead(path);
-        if (fd == NULL)
+        int fd = FS::OpenRead(path);
+        if (fd < 0)
         {
             archive_entry_free(entry);
             return 0;
@@ -243,7 +243,7 @@ namespace ZipUtil
     /*
      * Extract to a file descriptor
      */
-    int extract2fd(struct archive *a, const std::string &pathname, FILE *fd)
+    int extract2fd(struct archive *a, const std::string &pathname, int fd)
     {
         uint32_t write_len;
         uint32_t current_progress = 0;
@@ -289,7 +289,7 @@ namespace ZipUtil
     void extract_file(struct archive *a, struct archive_entry *e, const std::string &path)
     {
         struct stat sb;
-        FILE *fd;
+        int fd;
         const char *linkname;
 
         /* look for existing file of same name */
@@ -308,7 +308,7 @@ namespace ZipUtil
         }
 
         bytes_to_download = archive_entry_size(e);
-        if ((fd = FS::Create(path.c_str())) == nullptr)
+        if ((fd = FS::Create(path.c_str())) < 0)
         {
             sprintf(status_message, "error open('%s')", path.c_str());
             return;

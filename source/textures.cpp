@@ -1,7 +1,10 @@
 #include <cstring>
 #include <string>
 #include <memory>
+#include <errno.h>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 // BMP
 #include "libnsbmp.h"
@@ -76,26 +79,38 @@ namespace Textures {
     } ImageType;
     
     static bool ReadFile(const std::string &path, unsigned char **buffer, std::size_t &size) {
-        FILE *file = fopen(path.c_str(), "rb");
-        if (!file) {
+        int fd = open(path.c_str(), O_RDONLY);
+        if (fd < 0) {
             return false;
         }
 
         struct stat file_stat = { 0 };
         if (stat(path.c_str(), std::addressof(file_stat)) != 0) {
+            close(fd);
             return false;
         }
 
         size = file_stat.st_size;
         *buffer = new unsigned char[size + 1];
-        std::size_t bytes_read = fread(*buffer, sizeof(unsigned char), size, file);
+        std::size_t bytes_read = 0;
+        while (bytes_read < size) {
+            ssize_t n = read(fd, *buffer + bytes_read, size - bytes_read);
+            if (n < 0) {
+                if (errno == EINTR)
+                    continue;
+                close(fd);
+                return false;
+            }
+            if (n == 0)
+                break;
+            bytes_read += static_cast<std::size_t>(n);
+        }
 
+        close(fd);
         if (bytes_read != size) {
-            fclose(file);
             return false;
         }
 
-        fclose(file);
         return true;
     }
 

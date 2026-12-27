@@ -9,6 +9,7 @@
 #include <ctype.h>
 #include <stdlib.h>
 #include <inttypes.h>
+#include <fcntl.h>
 #include <errno.h>
 
 #include "lang.h"
@@ -766,6 +767,40 @@ int FtpClient::CorrectPasvResponse(int *v)
 }
 
 /*
+ * FtpLocalRead - read up to max bytes from a local file descriptor,
+ * retrying on EINTR. Returns the number of bytes read, or -1 on error.
+ */
+static int FtpLocalRead(int fd, char *buf, int max)
+{
+	ssize_t n;
+	do
+	{
+		n = read(fd, buf, (size_t)max);
+	} while (n < 0 && errno == EINTR);
+	return (int)n;
+}
+
+/*
+ * FtpLocalWrite - write exactly len bytes to a local file descriptor,
+ * retrying on EINTR. Returns the number of bytes written.
+ */
+static int FtpLocalWrite(int fd, const char *buf, int len)
+{
+	int written = 0;
+	while (written < len)
+	{
+		ssize_t n = write(fd, buf + written, (size_t)(len - written));
+		if (n > 0)
+			written += (int)n;
+		else if (n < 0 && errno == EINTR)
+			continue;
+		else
+			break;
+	}
+	return written;
+}
+
+/*
  * FtpXfer - issue a command and transfer data
  *
  * return 1 if successful, 0 otherwise
@@ -774,62 +809,56 @@ int FtpClient::FtpXfer(const std::string &localfile, const std::string &path, ft
 {
 	int l, c;
 	char *dbuf;
-	FILE *local = NULL;
+	int local = -1;
 	ftphandle *nData;
 
 	if (localfile.length() != 0)
 	{
-		char ac[3] = "  ";
-		if ((type == FtpClient::dir) || (type == FtpClient::dirverbose) || (type == FtpClient::dirmlsd))
+		int flags;
+		if ((type == FtpClient::dir) || (type == FtpClient::dirverbose) || (type == FtpClient::dirmlsd) || (type == FtpClient::fileread))
 		{
-			ac[0] = 'w';
-			ac[1] = '\0';
+			// Downloads write the received data to the local file.
+			flags = O_WRONLY | O_CREAT | O_TRUNC;
 		}
-		if (type == FtpClient::fileread)
+		else if (type == FtpClient::filereadappend)
 		{
-			ac[0] = 'w';
-			ac[1] = '\0';
+			// Appended downloads add the received data to the local file.
+			flags = O_WRONLY | O_CREAT | O_APPEND;
 		}
-		if (type == FtpClient::filewriteappend)
+		else if ((type == FtpClient::filewrite) || (type == FtpClient::filewriteappend))
 		{
-			ac[0] = 'r';
-			ac[1] = '\0';
+			// Uploads read the local file and send it.
+			flags = O_RDONLY;
 		}
-		if (type == FtpClient::filereadappend)
+		else
 		{
-			ac[0] = 'a';
-			ac[1] = '\0';
+			flags = -1;
+			errno = EINVAL;
 		}
-		if (type == FtpClient::filewrite)
-		{
-			ac[0] = 'r';
-			ac[1] = '\0';
-		}
-		if (mode == FtpClient::image)
-			ac[1] = 'b';
 
-		local = fopen(localfile.c_str(), ac);
-		if (local == NULL)
+		if (flags >= 0)
+			local = open(localfile.c_str(), flags, 0666);
+		if (local < 0)
 		{
 			strncpy(nControl->response, strerror(errno), sizeof(nControl->response));
 			return 0;
 		}
 		if (type == FtpClient::filewriteappend)
-			fseek(local, mp_ftphandle->offset, SEEK_SET);
+			lseek(local, (off_t)mp_ftphandle->offset, SEEK_SET);
 	}
-	if (local == NULL)
-		local = ((type == FtpClient::filewrite) || (type == FtpClient::filewriteappend)) ? stdin : stdout;
+	if (local < 0)
+		local = ((type == FtpClient::filewrite) || (type == FtpClient::filewriteappend)) ? STDIN_FILENO : STDOUT_FILENO;
 	if (!FtpAccess(path, type, mode, nControl, &nData))
 	{
 		if (localfile.length() != 0)
-			fclose(local);
+			close(local);
 		return 0;
 	}
 
 	dbuf = static_cast<char *>(malloc(FTP_CLIENT_BUFSIZ));
 	if ((type == FtpClient::filewrite) || (type == FtpClient::filewriteappend))
 	{
-		while ((l = fread(dbuf, 1, FTP_CLIENT_BUFSIZ, local)) > 0)
+		while ((l = FtpLocalRead(local, dbuf, FTP_CLIENT_BUFSIZ)) > 0)
 		{
 			if ((c = FtpWrite(dbuf, l, nData)) < l)
 			{
@@ -841,16 +870,15 @@ int FtpClient::FtpXfer(const std::string &localfile, const std::string &path, ft
 	{
 		while ((l = FtpRead(dbuf, FTP_CLIENT_BUFSIZ, nData)) > 0)
 		{
-			if (fwrite(dbuf, 1, l, local) <= 0)
+			if (FtpLocalWrite(local, dbuf, l) != l)
 			{
 				break;
 			}
 		}
 	}
 	free(dbuf);
-	fflush(local);
 	if (localfile.length() != 0)
-		fclose(local);
+		close(local);
 	return FtpClose(nData);
 }
 

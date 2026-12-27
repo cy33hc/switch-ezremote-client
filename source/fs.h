@@ -27,26 +27,31 @@ namespace FS
     bool Rename(const std::string &from, const std::string &to);
 
     // creates file (if it exists, truncates size to 0)
-    FILE *Create(const std::string &path);
+    int Create(const std::string &path);
 
-    // open existing file in read/write, fails if file does not exist
-    FILE *OpenRW(const std::string &path);
+    // creates the file (truncating it if it exists) and opens it in read/write
+    int OpenRW(const std::string &path);
 
     // open existing file in read/write without truncating it, fails if the
     // file does not exist. Used for random-access writes at arbitrary offsets.
-    FILE *OpenUpdate(const std::string &path);
+    int OpenUpdate(const std::string &path);
 
-    // open existing file in read/write, fails if file does not exist
-    FILE *OpenRead(const std::string &path);
+    // open existing file for reading, fails if the file does not exist
+    int OpenRead(const std::string &path);
 
     // open file for writing, next write will append data to end of it
-    FILE *Append(const std::string &path);
+    int Append(const std::string &path);
 
-    void Close(FILE *f);
+    void Close(int fd);
 
-    int64_t Seek(FILE *f, uint64_t offset);
-    int Read(FILE *f, void *buffer, uint32_t size);
-    int Write(FILE *f, const void *buffer, uint32_t size);
+    // returns 0 on success, -1 on error
+    int64_t Seek(int fd, uint64_t offset);
+    // blocks until size bytes are read, an error occurs or EOF is reached;
+    // returns the number of bytes read, or -1 on error
+    int Read(int fd, void *buffer, uint32_t size);
+    // blocks until size bytes are written or an error occurs; returns the
+    // number of bytes written, or -1 on error
+    int Write(int fd, const void *buffer, uint32_t size);
 
     std::vector<char> Load(const std::string &path);
     void Save(const std::string &path, const void *data, uint32_t size);

@@ -72,8 +72,8 @@ namespace Actions
         uint64_t total_landed; // bytes written to the part file so far
         uint64_t landed[MAX_PARALLEL_DOWNLOAD_THREADS]; // bytes landed per partition
         char error[256];  // first failure reason, for the status message
-        FILE *file;       // shared part-file handle, opened by the caller
-        FILE *state_file; // shared progress sidecar handle, may be nullptr
+        int file;       // shared part-file descriptor, opened by the caller
+        int state_file; // shared progress sidecar descriptor, may be -1
     };
 
     // One worker per partition. resume_at is the first byte still missing in
@@ -137,7 +137,7 @@ namespace Actions
     static uint64_t parallel_allocated;
 
     // How the coordinator extends the part file, decided on the first
-    // extension: 0 = not probed yet, 1 = ftruncate() on the open FILE,
+    // extension: 0 = not probed yet, 1 = ftruncate() on the open descriptor,
     // 2 = libnx fsFileSetSize() on a fresh read/write handle,
     // 3 = zero-fill fallback only.
     static int parallel_extend_mode = 0;
@@ -673,9 +673,10 @@ namespace Actions
     };
 
     // Tries libnx's native fsFileSetSize() on a fresh read/write handle.
-    // stdio's write-only open maps to FsOpenMode_Write|FsOpenMode_Append (the
-    // path-based truncate() opens with the same flags); opening read/write
-    // here avoids the Append flag and goes straight to the Horizon FS service.
+    // The write-only open used for part files maps to
+    // FsOpenMode_Write|FsOpenMode_Append (the path-based truncate() opens with
+    // the same flags); opening read/write here avoids the Append flag and goes
+    // straight to the Horizon FS service.
     static bool ParallelSetSizeLibnx(const std::string &path, uint64_t target)
     {
         FsFileSystem *fs = nullptr;
@@ -700,9 +701,9 @@ namespace Actions
     //
     // Preferred extension is the filesystem's own size operation:
     //  1. ftruncate() on the part file's descriptor, which libnx maps to
-    //     fsFileSetSize() on the handle stdio already holds.
+    //     fsFileSetSize() on the descriptor the file was opened with.
     //  2. libnx fsFileSetSize() on a fresh read/write handle (in case the
-    //     stdio handle's Append mode is the problem).
+    //     open descriptor's Append mode is the problem).
     // If both are rejected the file is grown by writing zeros at the end, the
     // same mechanism the resumable single-stream download relies on. The mode
     // that worked is remembered, so later extensions skip the failed attempts.
@@ -714,12 +715,10 @@ namespace Actions
 
         if (parallel_extend_mode != 3)
         {
-            fflush(job->file);
-
             bool extended = false;
             if (parallel_extend_mode == 0 || parallel_extend_mode == 1)
             {
-                if (ftruncate(fileno(job->file), (off_t)target) == 0)
+                if (ftruncate(job->file, (off_t)target) == 0)
                 {
                     parallel_extend_mode = 1;
                     extended = true;
@@ -755,7 +754,6 @@ namespace Actions
             if (FS::Seek(job->file, pos) != 0 ||
                 (uint64_t)FS::Write(job->file, zeros, (uint32_t)n) != n)
             {
-                fflush(job->file);
                 // Resync to the real size before reporting the failure.
                 int64_t on_disk = FS::GetSize(job->part_path);
                 if (on_disk > 0)
@@ -763,7 +761,6 @@ namespace Actions
                 return false;
             }
             pos += n;
-            fflush(job->file);
         }
 
         parallel_allocated = target;
@@ -1050,7 +1047,6 @@ namespace Actions
                         ((uint64_t)FS::Write(job->file, node->data, (uint32_t)size) == size);
                 if (wrote)
                 {
-                    fflush(job->file);
                     if (offset + size > parallel_allocated)
                         parallel_allocated = offset + size;
                 }
@@ -1073,14 +1069,13 @@ namespace Actions
 
             ParallelProgressAdd(size);
 
-            if (job->state_file != nullptr)
+            if (job->state_file >= 0)
             {
                 // Rewrite the whole sidecar; a torn write would only cost a
                 // resume, never data.
                 memcpy(state.landed, job->landed, sizeof(state.landed));
                 FS::Seek(job->state_file, 0);
-                fwrite(&state, sizeof(state), 1, job->state_file);
-                fflush(job->state_file);
+                FS::Write(job->state_file, &state, (uint32_t)sizeof(state));
             }
 
             free(node->data);
@@ -1138,10 +1133,10 @@ namespace Actions
 
         if (sidecar_present && FS::GetSize(state_path) == (int64_t)sizeof(ParallelState))
         {
-            FILE *f = FS::OpenRead(state_path);
-            if (f != nullptr)
+            int f = FS::OpenRead(state_path);
+            if (f >= 0)
             {
-                if (fread(&st, sizeof(st), 1, f) == 1 &&
+                if (FS::Read(f, &st, (uint32_t)sizeof(st)) == (int)sizeof(st) &&
                     st.magic == PARALLEL_STATE_MAGIC &&
                     st.version == PARALLEL_STATE_VERSION &&
                     st.num_parts == (uint32_t)num_threads &&
@@ -1183,11 +1178,11 @@ namespace Actions
             }
         }
 
-        FILE *part_file = nullptr;
+        int part_file = -1;
         if (resume)
         {
             part_file = FS::OpenUpdate(part);
-            if (part_file == nullptr)
+            if (part_file < 0)
             {
                 // A leftover file that cannot even be opened is discarded and
                 // the download starts over.
@@ -1257,7 +1252,7 @@ namespace Actions
                 part_file = FS::Create(part);
             }
 
-            if (part_file == nullptr)
+            if (part_file < 0)
             {
                 // The part file cannot be reused or created. Fall back to the
                 // single-stream resumable download.
@@ -1269,25 +1264,24 @@ namespace Actions
             // The sidecar is mandatory: every parallel run must leave one
             // behind, otherwise a later run cannot tell scattered pieces from
             // a contiguous prefix.
-            FILE *f = FS::Create(state_path);
-            if (f == nullptr)
+            int f = FS::Create(state_path);
+            if (f < 0)
             {
                 FS::Close(part_file);
                 FS::Rm(part);
                 return DownloadFileResumable(src, dest, total_size);
             }
-            fwrite(&st, sizeof(st), 1, f);
-            fflush(f);
+            FS::Write(f, &st, (uint32_t)sizeof(st));
             FS::Close(f);
         }
 
-        if (part_file == nullptr)
+        if (part_file < 0)
         {
             snprintf(parallel_error, sizeof(parallel_error), "cannot open part file: %s", strerror(errno));
             return 0;
         }
 
-        FILE *state_file = FS::OpenUpdate(state_path);
+        int state_file = FS::OpenUpdate(state_path);
 
         // The sidecar (or the converted single-stream prefix) accounts for
         // the bytes already on disk.
@@ -1351,7 +1345,7 @@ namespace Actions
             // pieces land out of order, so it is not a valid prefix for the
             // single-stream resume path.
             FS::Close(part_file);
-            if (state_file != nullptr)
+            if (state_file >= 0)
                 FS::Close(state_file);
             FS::Rm(state_path);
             FS::Rm(part);
@@ -1406,7 +1400,7 @@ namespace Actions
         threadClose(&writer_thread);
 
         FS::Close(part_file);
-        if (state_file != nullptr)
+        if (state_file >= 0)
             FS::Close(state_file);
 
         bool all_done = (job.total_landed == total_size) && !stop_activity;
@@ -2671,7 +2665,7 @@ namespace Actions
             temp_file = new_file + "." + std::to_string(i);
             i++;
         }
-        FILE *f = FS::Create(temp_file);
+        int f = FS::Create(temp_file);
         FS::Close(f);
         RefreshLocalFiles(false);
         sprintf(local_file_to_select, "%s", temp_file.c_str());
@@ -2693,7 +2687,7 @@ namespace Actions
         time_t seconds;
         seconds = time(NULL);
         std::string local_tmp = std::string(DATA_PATH) + "/" + std::to_string(seconds);
-        FILE *f = FS::Create(local_tmp);
+        int f = FS::Create(local_tmp);
         FS::Close(f);
         RemotePool::CurrentClient()->Put(local_tmp, temp_file);
         FS::Rm(local_tmp);

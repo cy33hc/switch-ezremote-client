@@ -5,6 +5,9 @@
 # Usage:
 #   docker/build.sh [--clean] [--update-submodules] [--send]
 #
+#   --clean              remove the build directory and the ccache, forcing a
+#                        full recompile of every source file
+#
 # Note: Keep this folder named something like tools/nro-builder rather than
 # tools/builder so .gitignore's build*/ patterns don't swallow it.
 set -e
@@ -46,6 +49,10 @@ in_image() {
 
 if [ -n "$clean" ]; then
     rm -rf "$build_dir"
+    # Wipe the mounted ccache too so the next build recompiles from scratch.
+    # Recreate it (user-owned) so the -v "$cache":/ccache bind mount still works.
+    rm -rf "$cache"
+    mkdir -p "$cache"
 fi
 
 # Mirror the CI workflow's submodule setup on first run or when explicitly requested.

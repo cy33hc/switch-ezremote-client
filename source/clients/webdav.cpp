@@ -1,5 +1,8 @@
 #include <fstream>
 #include <regex>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <curl/curl.h>
 #include "common.h"
 #include "config.h"
@@ -219,7 +222,13 @@ std::vector<DirEntry> WebDAVClient::ListDir(const std::string &path)
 
 static size_t WebDAVPatchRead(void *ptr, size_t size, size_t nmemb, void *userdata)
 {
-    return fread(ptr, size, nmemb, (FILE *)userdata);
+    int fd = *(int *)userdata;
+    ssize_t n;
+    do
+    {
+        n = read(fd, ptr, size * nmemb);
+    } while (n < 0 && errno == EINTR);
+    return n > 0 ? (size_t)n : 0;
 }
 
 static int WebDAVPatchProgress(void *clientp, curl_off_t dltotal, curl_off_t dlnow,
@@ -239,16 +248,16 @@ int WebDAVClient::PatchUpload(const std::string &inputfile, const std::string &p
         return 0;
     }
 
-    FILE *fp = fopen(inputfile.c_str(), "rb");
-    if (fp == nullptr)
+    int fp = open(inputfile.c_str(), O_RDONLY);
+    if (fp < 0)
     {
         snprintf(this->response, sizeof(this->response), "%s", lang_strings[STR_FAIL_UPLOAD_MSG]);
         return 0;
     }
 
-    if (fseek(fp, offset, SEEK_SET) != 0)
+    if (lseek(fp, (off_t)offset, SEEK_SET) == (off_t)-1)
     {
-        fclose(fp);
+        close(fp);
         snprintf(this->response, sizeof(this->response), "%s", lang_strings[STR_FAIL_UPLOAD_MSG]);
         return 0;
     }
@@ -256,7 +265,7 @@ int WebDAVClient::PatchUpload(const std::string &inputfile, const std::string &p
     CURL *curl = curl_easy_init();
     if (curl == nullptr)
     {
-        fclose(fp);
+        close(fp);
         snprintf(this->response, sizeof(this->response), "%s", lang_strings[STR_FAIL_UPLOAD_MSG]);
         return 0;
     }
@@ -278,7 +287,7 @@ int WebDAVClient::PatchUpload(const std::string &inputfile, const std::string &p
     curl_easy_setopt(curl, CURLOPT_UPLOAD, 1L);
     curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "PATCH");
     curl_easy_setopt(curl, CURLOPT_READFUNCTION, WebDAVPatchRead);
-    curl_easy_setopt(curl, CURLOPT_READDATA, fp);
+    curl_easy_setopt(curl, CURLOPT_READDATA, &fp);
     curl_easy_setopt(curl, CURLOPT_INFILESIZE_LARGE, (curl_off_t)(total_size - offset));
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
@@ -321,7 +330,7 @@ int WebDAVClient::PatchUpload(const std::string &inputfile, const std::string &p
 
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
-    fclose(fp);
+    close(fp);
     return ret;
 }
 
