@@ -1,4 +1,4 @@
-name: Build
+name: Build-Validate
 
 on:
   workflow_dispatch:
