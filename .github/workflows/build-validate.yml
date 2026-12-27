@@ -1,0 +1,109 @@
+name: Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_name:
+        description: 'Name of the release (e.g., v1.2.0)'
+        required: true
+        type: string
+      release_description:
+        description: 'Description / release notes'
+        required: false
+        default: ''
+        type: string
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64
+
+    steps:
+    - name: Checkout project
+      uses: actions/checkout@v4
+      with:
+        submodules: recursive
+
+    - name: Build and install dependencies
+      run: |
+        git clone --depth 1 -b OpenSSL_1_1_1-switch https://github.com/cy33hc/ps4-openssl/ /tmp/openssl
+        cd /tmp/openssl
+        ./Configure switch-cross --prefix=/opt/devkitpro/portlibs/switch
+        make -j$(nproc) build_libs
+        make install_dev
+        cd /tmp
+        rm -rf /tmp/openssl
+
+        git clone --depth 1 -b patch/3.7 https://github.com/libarchive/libarchive /tmp/libarchive
+        curl -fsSL https://github.com/devkitPro/pacman-packages/raw/refs/heads/master/switch/libarchive/libarchive-3.7.2.patch \
+          | sed '/^diff --git a\/libarchive_fe\//,$d' \
+          | patch -d /tmp/libarchive -p1
+        /opt/devkitpro/portlibs/switch/bin/aarch64-none-elf-cmake \
+          -S /tmp/libarchive \
+          -B /tmp/libarchive/build \
+          -DCMAKE_INSTALL_PREFIX=/opt/devkitpro/portlibs/switch \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DBUILD_SHARED_LIBS=OFF \
+          -DENABLE_CAT=OFF \
+          -DENABLE_CPIO=OFF \
+          -DENABLE_TAR=OFF \
+          -DENABLE_UNZIP=OFF \
+          -DENABLE_TEST=OFF \
+          -DENABLE_LZO=OFF \
+          -DENABLE_MBEDTLS=OFF \
+          -DENABLE_NETTLE=OFF \
+          -DENABLE_OPENSSL=ON
+        cmake --build /tmp/libarchive/build -j$(nproc)
+        cmake --install /tmp/libarchive/build
+        rm -rf /tmp/libarchive
+
+        git clone --depth 1 -b switch https://github.com/cy33hc/libsmb2 /tmp/libsmb2
+        /opt/devkitpro/portlibs/switch/bin/aarch64-none-elf-cmake \
+          -S /tmp/libsmb2 \
+          -B /tmp/libsmb2/build \
+          -DCMAKE_INSTALL_PREFIX=/opt/devkitpro/portlibs/switch \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DENABLE_EXAMPLES=OFF
+        cmake --build /tmp/libsmb2/build -j$(nproc)
+        cmake --install /tmp/libsmb2/build
+        rm -rf /tmp/libsmb2
+
+        git clone --depth 1 -b ps5 https://github.com/cy33hc/httpclient-cpp /tmp/httpclient-cpp
+        /opt/devkitpro/portlibs/switch/bin/aarch64-none-elf-cmake \
+          -S /tmp/httpclient-cpp \
+          -B /tmp/httpclient-cpp/build \
+          -DCMAKE_INSTALL_PREFIX=/opt/devkitpro/portlibs/switch \
+          -DSKIP_TESTS_BUILD=ON
+        cmake --build /tmp/httpclient-cpp/build -j$(nproc)
+        cmake --install /tmp/httpclient-cpp/build
+        mkdir -p /opt/devkitpro/portlibs/switch/include/httpclient
+        cp /tmp/httpclient-cpp/HTTP/*.h /opt/devkitpro/portlibs/switch/include/httpclient/
+        rm -rf /tmp/httpclient-cpp
+
+        git clone --depth 1 https://github.com/lexbor/lexbor.git /tmp/lexbor
+        /opt/devkitpro/portlibs/switch/bin/aarch64-none-elf-cmake \
+          -S /tmp/lexbor \
+          -B /tmp/lexbor/build \
+          -DCMAKE_INSTALL_PREFIX=/opt/devkitpro/portlibs/switch \
+          -DLEXBOR_BUILD_SHARED=OFF \
+          -DLEXBOR_BUILD_STATIC=ON \
+          -DLEXBOR_BUILD_TESTS=OFF \
+          -DLEXBOR_BUILD_EXAMPLES=OFF \
+          -DLEXBOR_BUILD_UTILS=OFF
+        cmake --build /tmp/lexbor/build -j$(nproc)
+        cmake --install /tmp/lexbor/build
+        rm -rf /tmp/lexbor
+
+    - name: Build project
+      run: |
+        git config --global --add safe.directory '*'
+        git submodule update --init --remote
+        mkdir -p build
+        cd build
+        cmake ..
+        make -j$(nproc)
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        path: build/ezremote-client.nro
