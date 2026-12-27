@@ -1,18 +1,5 @@
 name: Build-Validate
 
-on:
-  workflow_dispatch:
-    inputs:
-      release_name:
-        description: 'Name of the release (e.g., v1.2.0)'
-        required: true
-        type: string
-      release_description:
-        description: 'Description / release notes'
-        required: false
-        default: ''
-        type: string
-
 jobs:
   build:
     runs-on: ubuntu-latest
