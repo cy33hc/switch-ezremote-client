@@ -7,6 +7,7 @@
 #include "gui.h"
 #include "config.h"
 #include "lang.h"
+#include "actions.h"
 
 bool done = false;
 int gui_mode = GUI_MODE_BROWSER;
@@ -234,6 +235,7 @@ namespace GUI
 			0xF0F6, 0xF0F6, // properties
 			0xF112, 0xF112, // cancel
 			0xF0DA, 0xF0DA, // arrow right
+			0xF017, 0xF017, // clock
 			0x0031, 0x0031, // 1
 			0x004C, 0x004C, // L
 			0x0052, 0x0052, // R
@@ -419,6 +421,8 @@ namespace GUI
 		while (!done)
 		{
 			u64 up;
+
+			Actions::ReapFinishedThreads();
 
 			if (gui_mode == GUI_MODE_BROWSER)
 			{

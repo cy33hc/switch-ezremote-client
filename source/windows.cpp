@@ -1505,7 +1505,8 @@ namespace Windows
         ImGui::OpenPopup(activities_id);
 
         ImGui::SetNextWindowPos(ImVec2(140, 90));
-        ImGui::SetNextWindowSizeConstraints(ImVec2(1000, 180), ImVec2(1000, 600), NULL, NULL);
+        const float kActivitiesMinHeight = 180.0f;
+        ImGui::SetNextWindowSizeConstraints(ImVec2(1000, kActivitiesMinHeight), ImVec2(1000, 600), NULL, NULL);
         if (ImGui::BeginPopupModal(activities_id, NULL, ImGuiWindowFlags_AlwaysAutoResize))
         {
             const bool appearing = ImGui::IsWindowAppearing();
@@ -1600,8 +1601,10 @@ namespace Windows
             }
 
             // Two 270 px buttons with a gap, centred in the 1000 px window.
+            const float button_row = ImGui::GetCursorPosY() + 5.0f;
+            const float pinned_row = kActivitiesMinHeight - ImGui::GetFrameHeight() - style->WindowPadding.y;
+            ImGui::SetCursorPosY(button_row < pinned_row ? pinned_row : button_row);
             ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 550.0f) * 0.5f);
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 5);
             char clear_id[512];
             snprintf(clear_id, sizeof(clear_id), "%s##activities_clear", lang_strings[STR_CLEAR_COMPLETED]);
             if (ImGui::Button(clear_id, ImVec2(270, 0)))
@@ -2000,7 +2003,18 @@ namespace Windows
                     show_activities = true;
             }
 
-            ShowActivitiesDialog();
+            if (confirm_state == CONFIRM_WAIT)
+            {
+                if (show_activities)
+                {
+                    show_activities = false;
+                    SetModalMode(false);
+                }
+            }
+            else
+            {
+                ShowActivitiesDialog();
+            }
             ShowQuitWarningDialog();
             ShowActionsDialog();
             ShowEditorDialog();

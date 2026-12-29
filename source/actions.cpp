@@ -78,17 +78,88 @@ namespace Actions
         std::string target;
     };
 
-    // Pairs a job with the libnx thread handle it runs on. The worker copies
-    // the job out and deletes the whole object as its first act, so the handle
-    // outlives threadStart and no second operation can overwrite it (the old
-    // shared bk_activity_thid did). libnx does not reference the Thread again
-    // once it has started.
-    template <typename J>
-    struct JobThread
+    // Pairs a job with the libnx thread handle it runs on. The JobThread must
+    // outlive its thread: libnx keeps a pointer to the Thread struct in the
+    // thread's ThreadVars and uses it in threadExit (which runs after the
+    // entry function returns), so the worker must not free it. Finished jobs
+    // are parked in job_threads and reaped by ReapFinishedThreads() (called
+    // from the UI loop), which waits for the exit, closes the handle (freeing
+    // the stack) and deletes the job.
+    struct JobThreadBase
     {
         Thread th;
+        virtual ~JobThreadBase() {}
+    };
+
+    template <typename J>
+    struct JobThread : JobThreadBase
+    {
         J job;
     };
+
+    static std::mutex job_threads_mutex;
+    static std::vector<JobThreadBase *> job_threads;
+
+    // The FTP keep-alive thread is a reusable handle, not an activity; it is
+    // reaped the same way once it has exited.
+    static Thread ftp_keep_alive_thid;
+    static bool ftp_keep_alive_spawned = false;
+
+    // Creates and starts a worker. On failure the caller still owns the job and
+    // must delete it; on success the job is owned by the reaper.
+    static bool StartJobThread(JobThreadBase *op, void (*entry)(void *))
+    {
+        if (R_FAILED(threadCreate(&op->th, entry, op, NULL, 0x100000, 0x3B, -2)))
+            return false;
+        if (R_FAILED(threadStart(&op->th)))
+        {
+            threadClose(&op->th);
+            return false;
+        }
+        std::lock_guard<std::mutex> lk(job_threads_mutex);
+        job_threads.push_back(op);
+        return true;
+    }
+
+    static void ReapKeepAliveThread()
+    {
+        if (!ftp_keep_alive_spawned)
+            return;
+        if (R_FAILED(waitSingleHandle(ftp_keep_alive_thid.handle, 0)))
+            return;
+        threadWaitForExit(&ftp_keep_alive_thid);
+        threadClose(&ftp_keep_alive_thid);
+        ftp_keep_alive_spawned = false;
+    }
+
+    void ReapFinishedThreads()
+    {
+        std::vector<JobThreadBase *> done;
+        {
+            std::lock_guard<std::mutex> lk(job_threads_mutex);
+            for (size_t i = 0; i < job_threads.size();)
+            {
+                JobThreadBase *op = job_threads[i];
+                if (R_SUCCEEDED(waitSingleHandle(op->th.handle, 0)))
+                {
+                    done.push_back(op);
+                    job_threads[i] = job_threads.back();
+                    job_threads.pop_back();
+                }
+                else
+                {
+                    i++;
+                }
+            }
+        }
+        for (size_t i = 0; i < done.size(); i++)
+        {
+            threadWaitForExit(&done[i]->th);
+            threadClose(&done[i]->th);
+            delete done[i];
+        }
+        ReapKeepAliveThread();
+    }
 
     struct ParallelJob
     {
@@ -455,7 +526,6 @@ namespace Actions
         JobThread<TransferJob> *op = static_cast<JobThread<TransferJob> *>(argp);
         Activities::Guard activity(ACTIVITY_DELETE, STR_DELETING, ACTIVITY_NATIVE, ACTIVITY_LOCAL);
         std::vector<DirEntry> files = op->job.files;
-        delete op;
 
         for (std::vector<DirEntry>::iterator it = files.begin(); it != files.end(); ++it)
         {
@@ -464,7 +534,7 @@ namespace Actions
         }
         Windows::SetModalMode(false);
         selected_action = ACTION_REFRESH_LOCAL_FILES;
-        threadExit();
+        return;
     }
 
     void DeleteSelectedLocalFiles()
@@ -475,10 +545,8 @@ namespace Actions
         else
             op->job.files.push_back(selected_local_file);
 
-        int res = threadCreate(&op->th, DeleteSelectedLocalFilesThread, op, NULL, 0x100000, 0x3B, -2);
-        if (R_FAILED(res) || R_FAILED(threadStart(&op->th)))
+        if (!StartJobThread(op, DeleteSelectedLocalFilesThread))
         {
-            threadClose(&op->th);
             delete op;
             Windows::SetModalMode(false);
             selected_action = ACTION_REFRESH_LOCAL_FILES;
@@ -490,7 +558,6 @@ namespace Actions
         JobThread<TransferJob> *op = static_cast<JobThread<TransferJob> *>(argp);
         Activities::Guard activity(ACTIVITY_DELETE, STR_DELETING, ACTIVITY_NATIVE, ACTIVITY_REMOTE);
         std::vector<DirEntry> files = op->job.files;
-        delete op;
 
         ThreadClient thread_client;
         if (thread_client.held == nullptr)
@@ -534,10 +601,8 @@ namespace Actions
         else
             op->job.files.push_back(selected_remote_file);
 
-        int res = threadCreate(&op->th, DeleteSelectedRemotesFilesThread, op, NULL, 0x100000, 0x3B, -2);
-        if (R_FAILED(res) || R_FAILED(threadStart(&op->th)))
+        if (!StartJobThread(op, DeleteSelectedRemotesFilesThread))
         {
-            threadClose(&op->th);
             delete op;
             Windows::SetModalMode(false);
             selected_action = ACTION_REFRESH_REMOTE_FILES;
@@ -1694,7 +1759,6 @@ namespace Actions
         Activities::Guard activity(ACTIVITY_UPLOAD, STR_UPLOADING, ACTIVITY_NATIVE, ACTIVITY_REMOTE);
         std::vector<DirEntry> files = op->job.files;
         std::string target = op->job.target;
-        delete op;
 
         ThreadClient thread_client;
         if (thread_client.held == nullptr)
@@ -1735,10 +1799,8 @@ namespace Actions
             op->job.files.push_back(selected_local_file);
         op->job.target = remote_directory;
 
-        int res = threadCreate(&op->th, UploadFilesThread, op, NULL, 0x100000, 0x3B, -2);
-        if (R_FAILED(res) || R_FAILED(threadStart(&op->th)))
+        if (!StartJobThread(op, UploadFilesThread))
         {
-            threadClose(&op->th);
             delete op;
             multi_selected_local_files.clear();
             Windows::SetModalMode(false);
@@ -1866,7 +1928,6 @@ namespace Actions
         Activities::Guard activity(ACTIVITY_DOWNLOAD, STR_DOWNLOADING, ACTIVITY_NATIVE, ACTIVITY_REMOTE);
         std::vector<DirEntry> files = op->job.files;
         std::string target = op->job.target;
-        delete op;
 
         ThreadClient thread_client;
         if (thread_client.held == nullptr)
@@ -1909,10 +1970,8 @@ namespace Actions
             op->job.files.push_back(selected_remote_file);
         op->job.target = local_directory;
 
-        int res = threadCreate(&op->th, DownloadFilesThread, op, NULL, 0x100000, 0x3B, -2);
-        if (R_FAILED(res) || R_FAILED(threadStart(&op->th)))
+        if (!StartJobThread(op, DownloadFilesThread))
         {
-            threadClose(&op->th);
             delete op;
             multi_selected_remote_files.clear();
             Windows::SetModalMode(false);
@@ -1935,15 +1994,14 @@ namespace Actions
                     {
                         ftpclient->Quit();
                         snprintf(status_message, 1023, lang_strings[STR_REMOTE_TERM_CONN_MSG]);
-                        threadExit();
+                        return;
                     }
                 }
                 svcSleepThread(5000000000ull);
             }
             else
-                threadExit();
+                return;
         }
-        threadExit();
     }
 
     void ExtractZipThread(void *argp)
@@ -1952,7 +2010,6 @@ namespace Actions
         Activities::Guard activity(ACTIVITY_EXTRACT, STR_EXTRACTING, ACTIVITY_NATIVE, ACTIVITY_LOCAL);
         std::vector<DirEntry> files = op->job.files;
         std::string target = op->job.target;
-        delete op;
 
         FS::MkDirs(target.c_str());
 
@@ -1987,10 +2044,8 @@ namespace Actions
             op->job.files.push_back(selected_local_file);
         op->job.target = extract_zip_folder;
 
-        int res = threadCreate(&op->th, ExtractZipThread, op, NULL, 0x100000, 0x3B, -2);
-        if (R_FAILED(res) || R_FAILED(threadStart(&op->th)))
+        if (!StartJobThread(op, ExtractZipThread))
         {
-            threadClose(&op->th);
             delete op;
             multi_selected_local_files.clear();
             Windows::SetModalMode(false);
@@ -2003,7 +2058,6 @@ namespace Actions
         Activities::Guard activity(ACTIVITY_EXTRACT, STR_EXTRACTING, ACTIVITY_NATIVE, ACTIVITY_REMOTE);
         std::vector<DirEntry> files = op->job.files;
         std::string target = op->job.target;
-        delete op;
 
         ThreadClient thread_client;
         if (thread_client.held == nullptr)
@@ -2045,10 +2099,8 @@ namespace Actions
             op->job.files.push_back(selected_remote_file);
         op->job.target = extract_zip_folder;
 
-        int res = threadCreate(&op->th, ExtractRemoteZipThread, op, NULL, 0x100000, 0x3B, -2);
-        if (R_FAILED(res) || R_FAILED(threadStart(&op->th)))
+        if (!StartJobThread(op, ExtractRemoteZipThread))
         {
-            threadClose(&op->th);
             delete op;
             multi_selected_remote_files.clear();
             Windows::SetModalMode(false);
@@ -2061,7 +2113,6 @@ namespace Actions
         Activities::Guard activity(ACTIVITY_COMPRESS, STR_COMPRESSING, ACTIVITY_NATIVE, ACTIVITY_LOCAL);
         std::vector<DirEntry> files = op->job.files;
         std::string target = op->job.target;
-        delete op;
 
         int res;
         struct archive *a = archive_write_new();
@@ -2120,10 +2171,8 @@ namespace Actions
             op->job.files.push_back(selected_local_file);
         op->job.target = zip_file_path;
 
-        int res = threadCreate(&op->th, MakeZipThread, op, NULL, 0x100000, 0x3B, -2);
-        if (R_FAILED(res) || R_FAILED(threadStart(&op->th)))
+        if (!StartJobThread(op, MakeZipThread))
         {
-            threadClose(&op->th);
             delete op;
             multi_selected_local_files.clear();
             Windows::SetModalMode(false);
@@ -2203,14 +2252,14 @@ namespace Actions
 
             if (remoteclient->clientType() == CLIENT_TYPE_FTP)
             {
-                int res = threadCreate(&ftp_keep_alive_thid, KeepAliveThread, NULL, NULL, 0x10000, 0x3B, -2);
-                if (R_FAILED(res))
+                ReapKeepAliveThread();
+                if (!ftp_keep_alive_spawned &&
+                    !R_FAILED(threadCreate(&ftp_keep_alive_thid, KeepAliveThread, NULL, NULL, 0x10000, 0x3B, -2)))
                 {
-                    threadClose(&ftp_keep_alive_thid);
-                }
-                else
-                {
-                    threadStart(&ftp_keep_alive_thid);
+                    if (!R_FAILED(threadStart(&ftp_keep_alive_thid)))
+                        ftp_keep_alive_spawned = true;
+                    else
+                        threadClose(&ftp_keep_alive_thid);
                 }
             }
         }
@@ -2405,7 +2454,6 @@ namespace Actions
         Activities::Guard activity(ACTIVITY_MOVE, STR_MOVING, ACTIVITY_NATIVE, ACTIVITY_LOCAL);
         std::vector<DirEntry> files = op->job.files;
         std::string target = op->job.target;
-        delete op;
 
         for (std::vector<DirEntry>::iterator it = files.begin(); it != files.end(); ++it)
         {
@@ -2434,7 +2482,7 @@ namespace Actions
         local_paste_files.clear();
         Windows::SetModalMode(false);
         selected_action = ACTION_REFRESH_LOCAL_FILES;
-        threadExit();
+        return;
     }
 
     void MoveLocalFiles()
@@ -2444,10 +2492,8 @@ namespace Actions
         op->job.files.assign(local_paste_files.begin(), local_paste_files.end());
         op->job.target = local_directory;
 
-        int res = threadCreate(&op->th, MoveLocalFilesThread, op, NULL, 0x100000, 0x3B, -2);
-        if (R_FAILED(res) || R_FAILED(threadStart(&op->th)))
+        if (!StartJobThread(op, MoveLocalFilesThread))
         {
-            threadClose(&op->th);
             delete op;
             local_paste_files.clear();
             Windows::SetModalMode(false);
@@ -2460,7 +2506,6 @@ namespace Actions
         Activities::Guard activity(ACTIVITY_COPY, STR_COPYING, ACTIVITY_NATIVE, ACTIVITY_LOCAL);
         std::vector<DirEntry> files = op->job.files;
         std::string target = op->job.target;
-        delete op;
 
         for (std::vector<DirEntry>::iterator it = files.begin(); it != files.end(); ++it)
         {
@@ -2496,7 +2541,7 @@ namespace Actions
         local_paste_files.clear();
         Windows::SetModalMode(false);
         selected_action = ACTION_REFRESH_LOCAL_FILES;
-        threadExit();
+        return;
     }
 
     void CopyLocalFiles()
@@ -2506,10 +2551,8 @@ namespace Actions
         op->job.files.assign(local_paste_files.begin(), local_paste_files.end());
         op->job.target = local_directory;
 
-        int res = threadCreate(&op->th, CopyLocalFilesThread, op, NULL, 0x100000, 0x3B, -2);
-        if (R_FAILED(res) || R_FAILED(threadStart(&op->th)))
+        if (!StartJobThread(op, CopyLocalFilesThread))
         {
-            threadClose(&op->th);
             delete op;
             local_paste_files.clear();
             Windows::SetModalMode(false);
@@ -2550,7 +2593,6 @@ namespace Actions
         Activities::Guard activity(ACTIVITY_MOVE, STR_MOVING, ACTIVITY_NATIVE, ACTIVITY_REMOTE);
         std::vector<DirEntry> files = op->job.files;
         std::string target = op->job.target;
-        delete op;
 
         ThreadClient thread_client;
         if (thread_client.held == nullptr)
@@ -2596,10 +2638,8 @@ namespace Actions
         op->job.files.assign(remote_paste_files.begin(), remote_paste_files.end());
         op->job.target = remote_directory;
 
-        int res = threadCreate(&op->th, MoveRemoteFilesThread, op, NULL, 0x100000, 0x3B, -2);
-        if (R_FAILED(res) || R_FAILED(threadStart(&op->th)))
+        if (!StartJobThread(op, MoveRemoteFilesThread))
         {
-            threadClose(&op->th);
             delete op;
             remote_paste_files.clear();
             Windows::SetModalMode(false);
@@ -2677,7 +2717,6 @@ namespace Actions
         Activities::Guard activity(ACTIVITY_COPY, STR_COPYING, ACTIVITY_NATIVE, ACTIVITY_REMOTE);
         std::vector<DirEntry> files = op->job.files;
         std::string target = op->job.target;
-        delete op;
 
         ThreadClient thread_client;
         if (thread_client.held == nullptr)
@@ -2727,10 +2766,8 @@ namespace Actions
         op->job.files.assign(remote_paste_files.begin(), remote_paste_files.end());
         op->job.target = remote_directory;
 
-        int res = threadCreate(&op->th, CopyRemoteFilesThread, op, NULL, 0x100000, 0x3B, -2);
-        if (R_FAILED(res) || R_FAILED(threadStart(&op->th)))
+        if (!StartJobThread(op, CopyRemoteFilesThread))
         {
-            threadClose(&op->th);
             delete op;
             remote_paste_files.clear();
             Windows::SetModalMode(false);

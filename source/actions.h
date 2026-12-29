@@ -68,9 +68,6 @@ enum OverWriteType
     OVERWRITE_ALL
 };
 
-static Thread smb_keep_alive_thid;
-static Thread ftp_keep_alive_thid;
-
 namespace Actions
 {
 
@@ -115,6 +112,9 @@ namespace Actions
     void CopyRemoteFiles();
     void CreateLocalFile(char *filename);
     void CreateRemoteFile(char *filename);
+    // Joins, closes and frees operation threads that have exited. Called once
+    // per UI frame.
+    void ReapFinishedThreads();
 }
 
 #endif

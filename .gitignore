@@ -14,3 +14,4 @@ build-old
 nohup.out
 *PLAN*.md
 .vscode
+.docker-cfg
