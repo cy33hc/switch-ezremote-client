@@ -155,6 +155,18 @@ char lang_strings[LANG_STRINGS_NUM][LANG_STR_SIZE] = {
 	"Retrying",                                                                             // STR_RETRYING
 	"Resuming previous download",                                                           // STR_RESUMING_DOWNLOAD
 	"Parallel download threads",                                                         // STR_PARALLEL_DOWNLOADS
+	"Move",                                                                                 // STR_MOVE
+	"Running",                                                                              // STR_STATE_RUNNING
+	"Done",                                                                                 // STR_STATE_DONE
+	"Failed",                                                                               // STR_STATE_FAILED
+	"Cancelled",                                                                            // STR_STATE_CANCELLED
+	"Partial",                                                                              // STR_STATE_PARTIAL
+	"Native",                                                                               // STR_ORIGIN_NATIVE
+	"Web",                                                                                  // STR_ORIGIN_WEB
+	"Activities",                                                                           // STR_ACTIVITIES
+	"Clear completed",                                                                      // STR_CLEAR_COMPLETED
+	"Show activities dialog on new activity",                                               // STR_SHOW_ACTIVITIES_DIALOG
+	"Cancelling…",                                                                          // STR_CANCELLING
 };
 
 bool needs_extended_font = false;

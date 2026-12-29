@@ -37,8 +37,11 @@ image=ezremote-client-builder
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/ezremote-client-ccache
 mkdir -p "$cache"
 
-# A no-op from Docker's layer cache unless the Dockerfile changed.
-docker build -q -t "$image" "$here" > /dev/null
+# A no-op from Docker's layer cache unless the Dockerfile or the
+# third_parties/ inputs changed.  The repo root is the build context (the
+# dockerfile COPYies third_parties/libmicrohttpd in); .dockerignore keeps
+# build/ and .git/ out of it.
+docker build -q -f "$here/dockerfile" -t "$image" "$root" > /dev/null
 
 in_image() {
     docker run --rm \

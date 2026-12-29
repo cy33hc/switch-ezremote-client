@@ -1,7 +1,8 @@
 # The devkitA64 toolchain the CI workflow builds with, plus Ninja for fast
 # incremental builds and ccache so compiled objects survive a wiped build
-# directory or branch switch. Used through build.sh, which mounts the repo
-# at /src and the cache at /ccache.
+# directory or branch switch. Used through build.sh, which builds with the
+# repo root as context (so third_parties/ can be COPYied in below) and
+# mounts the repo at /src and the cache at /ccache when building the app.
 FROM devkitpro/devkita64:latest
 
 RUN apt-get update \
@@ -82,7 +83,21 @@ RUN git clone --depth 1 https://github.com/lexbor/lexbor.git /tmp/lexbor \
  && cmake --build /tmp/lexbor/build -j$(nproc) \
  && cmake --install /tmp/lexbor/build \
  && rm -rf /tmp/lexbor
- 
+
+# Build and install libmicrohttpd for the Switch.  There is no devkitPro
+# package for it, so third_parties/libmicrohttpd/build.sh is the single
+# source of truth: it downloads the vanilla GNU tarball (pinned version +
+# sha256), applies the socketpair shim Horizon needs for MHD's
+# inter-thread communication (libnx's socketpair() is an ENOTSUP stub and
+# there is no pipe()/eventfd()), and configures for the console
+# (--enable-itc=socketpair -Dsocketpair=nx_socketpair, no epoll, no
+# sendfile, no TLS).  Installs into portlibs like the deps above, so the
+# client links -lmicrohttpd from there.  Needs the repo root as build
+# context - docker/build.sh passes -f docker/dockerfile with the repo as
+# the context, and .dockerignore keeps it small.
+COPY third_parties/libmicrohttpd /tmp/libmicrohttpd-port
+RUN /tmp/libmicrohttpd-port/build.sh
+
 # Read by CMake when it first configures a build directory
 ENV CMAKE_GENERATOR=Ninja \
     CMAKE_C_COMPILER_LAUNCHER=ccache \

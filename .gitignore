@@ -12,4 +12,5 @@ _deps
 build
 build-old
 nohup.out
+*PLAN*.md
 .vscode

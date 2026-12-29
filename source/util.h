@@ -132,7 +132,7 @@ namespace Util
 
     static uint64_t GetTick()
     {
-        static struct timeval tick;
+        struct timeval tick;
         gettimeofday(&tick, NULL);
         return tick.tv_sec * 1000000 + tick.tv_usec;
     }

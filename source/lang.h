@@ -145,7 +145,19 @@
 	FUNC(STR_RETRIES)                    \
 	FUNC(STR_RETRYING)                   \
 	FUNC(STR_RESUMING_DOWNLOAD)          \
-	FUNC(STR_PARALLEL_DOWNLOADS)
+	FUNC(STR_PARALLEL_DOWNLOADS)         \
+	FUNC(STR_MOVE)                       \
+	FUNC(STR_STATE_RUNNING)              \
+	FUNC(STR_STATE_DONE)                 \
+	FUNC(STR_STATE_FAILED)               \
+	FUNC(STR_STATE_CANCELLED)            \
+	FUNC(STR_STATE_PARTIAL)              \
+	FUNC(STR_ORIGIN_NATIVE)              \
+	FUNC(STR_ORIGIN_WEB)                 \
+	FUNC(STR_ACTIVITIES)                 \
+	FUNC(STR_CLEAR_COMPLETED)            \
+	FUNC(STR_SHOW_ACTIVITIES_DIALOG)     \
+	FUNC(STR_CANCELLING)
 
 #define GET_VALUE(x) x,
 #define GET_STRING(x) #x,
@@ -155,7 +167,7 @@ enum
 	FOREACH_STR(GET_VALUE)
 };
 
-#define LANG_STRINGS_NUM 141
+#define LANG_STRINGS_NUM 153
 #define LANG_ID_SIZE 65
 #define LANG_STR_SIZE 384
 extern char lang_identifiers[LANG_STRINGS_NUM][LANG_ID_SIZE];

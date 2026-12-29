@@ -1,0 +1,9 @@
+# Build context for docker/dockerfile (docker/build.sh builds with the
+# repo root as context so the dockerfile can COPY third_parties/ in).
+# Keep the build directories and the git database out of the context.
+.git
+build
+build-old
+_deps
+nohup.out
+*.nro

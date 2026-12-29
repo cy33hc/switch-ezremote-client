@@ -39,6 +39,7 @@ add_executable(${TARGET}
   source/clients/smbclient.cpp
   source/clients/ftpclient.cpp
   source/clients/webdav.cpp
+  source/activity.cpp
   source/main.cpp
   source/inifile.c
   source/crypt.c

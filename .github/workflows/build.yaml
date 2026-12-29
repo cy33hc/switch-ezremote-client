@@ -94,6 +94,12 @@ jobs:
         cmake --install /tmp/lexbor/build
         rm -rf /tmp/lexbor
 
+        # libmicrohttpd: no devkitPro package, so the repo ships its own
+        # cross-build (vanilla GNU tarball + the Horizon socketpair shim
+        # for MHD's inter-thread communication).  Installs into portlibs
+        # like the deps above.  Same script the builder image runs.
+        ./third_parties/libmicrohttpd/build.sh
+
     - name: Build project
       run: |
         git config --global --add safe.directory '*'
