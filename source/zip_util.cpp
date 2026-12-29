@@ -38,10 +38,6 @@ namespace ZipUtil
         // Get file local time
         entry = archive_entry_new();
 
-        bytes_transfered = 0;
-        prev_tick = Util::GetTick();
-        bytes_to_download = file_stat.st_size;
-
         archive_entry_set_pathname(entry, path.substr(filename_start).c_str());
         archive_entry_set_filetype(entry, AE_IFREG);
         archive_entry_set_size(entry, file_stat.st_size);
@@ -59,6 +55,7 @@ namespace ZipUtil
         // Add file to zip
         void *buf = malloc(TRANSFER_SIZE);
         uint64_t seek = 0;
+        uint64_t written_total = 0;
 
         while (1)
         {
@@ -84,8 +81,8 @@ namespace ZipUtil
             }
 
             seek += written;
-            bytes_transfered += read;
-            Activities::ProgressCurrent(bytes_transfered, bytes_to_download);
+            written_total += (uint64_t)read;
+            Activities::ProgressCurrent(written_total, (uint64_t)file_stat.st_size);
         }
 
         free(buf);
@@ -157,7 +154,6 @@ namespace ZipUtil
                     }
                     else
                     {
-                        sprintf(activity_message, "%s %s", lang_strings[STR_COMPRESSING], new_path);
                         Activities::ItemCurrent(new_path);
                         ret = ZipAddFile(a, new_path, filename_start);
                     }
@@ -177,7 +173,6 @@ namespace ZipUtil
         }
         else
         {
-            sprintf(activity_message, "%s %s", lang_strings[STR_COMPRESSING], path.c_str());
             Activities::ItemCurrent(path);
             return ZipAddFile(a, path, filename_start);
         }
@@ -247,7 +242,7 @@ namespace ZipUtil
     /*
      * Extract to a file descriptor
      */
-    int extract2fd(struct archive *a, const std::string &pathname, int fd)
+    int extract2fd(struct archive *a, const std::string &pathname, int fd, uint64_t total_size)
     {
         uint32_t write_len;
         uint32_t current_progress = 0;
@@ -272,8 +267,7 @@ namespace ZipUtil
                 return 0;
             }
             current_progress += len;
-            bytes_transfered = current_progress;
-            Activities::ProgressCurrent(current_progress, bytes_to_download);
+            Activities::ProgressCurrent(current_progress, total_size);
 
             write_len = FS::Write(fd, buffer, len);
             if (write_len != len)
@@ -312,14 +306,14 @@ namespace ZipUtil
             return;
         }
 
-        bytes_to_download = archive_entry_size(e);
+        uint64_t total_size = (uint64_t)archive_entry_size(e);
         if ((fd = FS::Create(path.c_str())) < 0)
         {
             sprintf(status_message, "error open('%s')", path.c_str());
             return;
         }
 
-        extract2fd(a, path, fd);
+        extract2fd(a, path, fd, total_size);
 
         /* set access and modification time */
         FS::Close(fd);
@@ -376,10 +370,7 @@ namespace ZipUtil
                 }
             }
 
-            snprintf(activity_message, 255, "%s: %s", lang_strings[STR_EXTRACTING], pathname);
             Activities::ItemCurrent(pathname);
-            bytes_transfered = 0;
-            prev_tick = Util::GetTick();
 
             extract_file(a, e, realpathname);
         }

@@ -178,11 +178,10 @@ int GithubClient::Get(const std::string &outputfile, const std::string &path, ui
     }
 
     long status;
-    bytes_transfered = 0;
-    prev_tick = Util::GetTick();
     CHTTPClient::HeadersMap headers;
 
-    if (!Size(path, &bytes_to_download))
+    uint64_t total_size = 0;
+    if (!Size(path, &total_size))
     {
         sprintf(this->response, "%s", lang_strings[STR_FAIL_DOWNLOAD_MSG]);
         return 0;

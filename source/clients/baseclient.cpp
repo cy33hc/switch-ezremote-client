@@ -32,7 +32,6 @@ int BaseClient::DownloadProgressCallback(void* ptr, double dTotalToDownload, dou
     RemoteClient *client = static_cast<RemoteClient *>(progress_data->pOwner);
     client->SetTransferredBytes((uint64_t)dNowDownloaded);
     client->SetTotalBytes((uint64_t)dTotalToDownload);
-    bytes_transfered = (uint64_t)dNowDownloaded; // legacy progress bar until Phase 3
     Activities::ProgressCurrent(client->TransferredBytes(), client->TotalBytes());
     return 0;
 }
@@ -46,7 +45,6 @@ int BaseClient::UploadProgressCallback(void* ptr, double dTotalToDownload, doubl
     RemoteClient *client = static_cast<RemoteClient *>(progress_data->pOwner);
     client->SetTransferredBytes((uint64_t)dNowUploaded);
     client->SetTotalBytes((uint64_t)dTotalToUpload);
-    bytes_transfered = (uint64_t)dNowUploaded; // legacy progress bar until Phase 3
     Activities::ProgressCurrent(client->TransferredBytes(), client->TotalBytes());
     return 0;
 }
@@ -144,15 +142,14 @@ bool BaseClient::SupportsRange(const std::string &path)
 int BaseClient::Get(const std::string &outputfile, const std::string &path, uint64_t offset)
 {
     long status;
-    bytes_transfered = 0;
-    prev_tick = Util::GetTick();
-    if (!Size(path, &bytes_to_download))
+    uint64_t total_size = 0;
+    if (!Size(path, &total_size))
     {
         sprintf(this->response, "%s", lang_strings[STR_FAIL_DOWNLOAD_MSG]);
         return 0;
     }
 
-    SetTotalBytes(bytes_to_download);
+    SetTotalBytes(total_size);
     ResetTransferredBytes();
     client->SetProgressFnCallback(static_cast<RemoteClient *>(this), DownloadProgressCallback);
     std::string encoded_url = this->host_url + CHTTPClient::EncodeUrl(GetFullPath(path));

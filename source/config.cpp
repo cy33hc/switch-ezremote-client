@@ -17,6 +17,7 @@ unsigned char cipher_key[32] = {'s', '5', 'v', '8', 'y', '/', 'B', '?', 'E', '('
 unsigned char cipher_iv[16] = {'Y', 'p', '3', 's', '6', 'v', '9', 'y', '$', 'B', '&', 'E', ')', 'H', '@', 'M'};
 
 bool swap_xo;
+bool show_activity_dialog = true;
 char local_directory[255];
 char remote_directory[255];
 char app_ver[6];
@@ -82,6 +83,9 @@ namespace CONFIG
         // Load global config
         swap_xo = ReadBool(CONFIG_GLOBAL, CONFIG_SWAP_XO, false);
         WriteBool(CONFIG_GLOBAL, CONFIG_SWAP_XO, swap_xo);
+
+        show_activity_dialog = ReadBool(CONFIG_GLOBAL, CONFIG_SHOW_ACTIVITY_DIALOG, true);
+        WriteBool(CONFIG_GLOBAL, CONFIG_SHOW_ACTIVITY_DIALOG, show_activity_dialog);
 
         sprintf(language, "%s", ReadString(CONFIG_GLOBAL, CONFIG_LANGUAGE, ""));
         WriteString(CONFIG_GLOBAL, CONFIG_LANGUAGE, language);
@@ -190,6 +194,7 @@ namespace CONFIG
         OpenIniFile(CONFIG_INI_FILE);
 
         WriteString(CONFIG_GLOBAL, CONFIG_LANGUAGE, language);
+        WriteBool(CONFIG_GLOBAL, CONFIG_SHOW_ACTIVITY_DIALOG, show_activity_dialog);
         // Resume size, retries and parallel download threads are per server,
         // so persist them for the current site as well (the settings popup
         // edits them).

@@ -457,7 +457,6 @@ namespace FS
                 }
                 else
                 {
-                    snprintf(activity_message, 1024, "%s %s", lang_strings[STR_DELETING], new_path);
                     Activities::ItemCurrent(new_path);
                     int ret = remove(new_path);
                     if (ret < 0)
@@ -480,7 +479,6 @@ namespace FS
                 sprintf(status_message, "%s %s", lang_strings[STR_FAIL_DEL_DIR_MSG], path.c_str());
                 return ret;
             }
-            snprintf(activity_message, 1024, "%s %s", lang_strings[STR_DELETED], path.c_str());
         }
         else
         {
@@ -490,7 +488,6 @@ namespace FS
                 sprintf(status_message, "%s %s", lang_strings[STR_FAIL_DEL_FILE_MSG], path.c_str());
                 return ret;
             }
-            snprintf(activity_message, 1024, "%s %s", lang_strings[STR_DELETED], path.c_str());
         }
 
         return 1;
@@ -534,7 +531,6 @@ namespace FS
             Close(src);
             return false;
         }
-        bytes_to_download = (uint64_t)total_size;
 
         int dest = Create(to);
         if (dest < 0)
@@ -544,8 +540,7 @@ namespace FS
         }
 
         int bytes_read = 0;
-        bytes_transfered = 0;
-        prev_tick = Util::GetTick();
+        uint64_t copied = 0;
         const uint32_t buf_size = 0x10000;
         unsigned char *buf = new unsigned char[buf_size];
 
@@ -577,9 +572,9 @@ namespace FS
                 return false;
             }
 
-            bytes_transfered += bytes_read;
-            Activities::ProgressCurrent(bytes_transfered, bytes_to_download);
-        } while (bytes_transfered < bytes_to_download);
+            copied += (uint64_t)bytes_read;
+            Activities::ProgressCurrent(copied, (uint64_t)total_size);
+        } while (copied < (uint64_t)total_size);
 
         delete[] buf;
         Close(src);

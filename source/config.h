@@ -19,6 +19,7 @@
 
 #define CONFIG_DEFAULT_STYLE_NAME "Default"
 #define CONFIG_SWAP_XO "swap_xo"
+#define CONFIG_SHOW_ACTIVITY_DIALOG "show_activity_dialog"
 #define CONFIG_MAX_EDIT_FILE_SIZE "max_edit_file_size"
 
 #define CONFIG_REMOTE_SERVER "remote_server"
@@ -66,6 +67,7 @@ struct RemoteSettings
 };
 
 extern bool swap_xo;
+extern bool show_activity_dialog;
 extern std::vector<std::string> sites;
 extern std::vector<std::string> http_servers;
 extern std::vector<std::string> langs;

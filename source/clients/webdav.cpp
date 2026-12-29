@@ -248,7 +248,6 @@ static int WebDAVPatchProgress(void *clientp, curl_off_t dltotal, curl_off_t dln
     // offset so the counter reflects the whole file.
     uint64_t now = ctx->base + (uint64_t)ulnow;
     ctx->client->SetTransferredBytes(now);
-    bytes_transfered = now; // legacy progress bar until Phase 3
     Activities::ProgressCurrent(now, ctx->client->TotalBytes());
     return 0;
 }
@@ -294,8 +293,6 @@ int WebDAVClient::PatchUpload(const std::string &inputfile, const std::string &p
     headers = curl_slist_append(headers, "Content-Type: application/octet-stream");
     headers = curl_slist_append(headers, "Expect:");
 
-    bytes_transfered = offset;
-    prev_tick = Util::GetTick();
     SetTotalBytes((uint64_t)total_size);
     // Progress starts at the resume point so the bar shows overall progress.
     SetTransferredBytes(offset);
@@ -334,7 +331,6 @@ int WebDAVClient::PatchUpload(const std::string &inputfile, const std::string &p
     int ret = 0;
     if (result == CURLE_OK && HTTP_SUCCESS(status))
     {
-        bytes_transfered = total_size;
         SetTransferredBytes((uint64_t)total_size);
         Activities::ProgressCurrent(TransferredBytes(), TotalBytes());
         ret = 1;
@@ -360,9 +356,6 @@ int WebDAVClient::Put(const std::string &inputfile, const std::string &path, uin
 {
     if (offset > 0)
         return PatchUpload(inputfile, path, offset);
-
-    bytes_transfered = 0;
-    prev_tick = Util::GetTick();
 
     int64_t upload_total = FS::GetSize(inputfile);
     if (upload_total > 0)

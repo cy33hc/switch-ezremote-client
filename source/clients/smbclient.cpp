@@ -167,7 +167,6 @@ int SmbClient::Rmdir(const std::string &path, bool recursive)
 		}
 		else
 		{
-			snprintf(activity_message, 1023, "%s %s\n", lang_strings[STR_DELETING], list[i].path.c_str());
 			Activities::ItemCurrent(list[i].path);
 			ret = Delete(list[i].path);
 			if (ret == 0)
@@ -197,7 +196,8 @@ int SmbClient::Get(const std::string &outputfile, const std::string &ppath, uint
 {
 	std::string path = std::string(ppath);
 	path = Util::Trim(path, "/");
-	if (!Size(path.c_str(), &bytes_to_download))
+	uint64_t total_size = 0;
+	if (!Size(path.c_str(), &total_size))
 	{
 		snprintf(response, 1023, "%s", smb2_get_error(smb2));
 		return 0;
@@ -223,9 +223,7 @@ int SmbClient::Get(const std::string &outputfile, const std::string &ppath, uint
 
 	uint8_t *buff = (uint8_t*)malloc(SMB_CLIENT_BUFFER_SIZE);
 	int count = 0;
-	bytes_transfered = 0;
-	prev_tick = Util::GetTick();
-	SetTotalBytes(bytes_to_download);
+	SetTotalBytes(total_size);
 	// A resumed Get continues the byte counter at the resume offset, so the
 	// progress bar reflects the whole file, not just this attempt.
 	SetTransferredBytes(offset);
@@ -240,7 +238,6 @@ int SmbClient::Get(const std::string &outputfile, const std::string &ppath, uint
 			return 0;
 		}
 		FS::Write(out, buff, count);
-		bytes_transfered += count;
 		AddTransferredBytes((uint64_t)count);
 		Activities::ProgressCurrent(TransferredBytes(), TotalBytes());
 	}
@@ -388,7 +385,6 @@ int SmbClient::Put(const std::string &inputfile, const std::string &ppath, uint6
 		snprintf(response, 1023, "%s", lang_strings[STR_FAILED]);
 		return 0;
 	}
-	bytes_to_download = local_size - offset;
 	SetTotalBytes((uint64_t)local_size);
 	SetTransferredBytes(offset);
 
@@ -418,8 +414,6 @@ int SmbClient::Put(const std::string &inputfile, const std::string &ppath, uint6
 
 	uint8_t* buff = (uint8_t*)malloc(SMB_CLIENT_BUFFER_SIZE);
 	int count = 0;
-	bytes_transfered = 0;
-	prev_tick = Util::GetTick();
 	while (!Activities::Stopped() && (count = FS::Read(in, buff, SMB_CLIENT_BUFFER_SIZE)) > 0)
 	{
 		if (count < 0)
@@ -431,7 +425,6 @@ int SmbClient::Put(const std::string &inputfile, const std::string &ppath, uint6
 			return 0;
 		}
 		smb2_write(smb2, out, buff, count);
-		bytes_transfered += count;
 		AddTransferredBytes((uint64_t)count);
 		Activities::ProgressCurrent(TransferredBytes(), TotalBytes());
 	}
@@ -583,7 +576,8 @@ int SmbClient::Head(const std::string &ppath, void* buffer, uint16_t len)
 {
 	std::string path = std::string(ppath);
 	path = Util::Trim(path, "/");
-	if (!Size(path.c_str(), &bytes_to_download))
+	uint64_t total_size = 0;
+	if (!Size(path.c_str(), &total_size))
 	{
 		return 0;
 	}

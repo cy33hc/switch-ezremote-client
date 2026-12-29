@@ -1222,7 +1222,6 @@ int FtpClient::Rmdir(const std::string &path, bool recursive)
 		}
 		else
 		{
-			sprintf(activity_message, "%s %s\n", lang_strings[STR_DELETING], list[i].path.c_str());
 			Activities::ItemCurrent(list[i].path);
 			ret = Delete(list[i].path);
 			if (ret == 0)

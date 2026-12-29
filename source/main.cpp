@@ -6,6 +6,7 @@
 #include "config.h"
 #include "lang.h"
 #include "gui.h"
+#include "activity.h"
 #include "dbglogger.h"
 
 static SetLanguage lang;
@@ -50,6 +51,11 @@ int main(int argc, char* argv[])
   // dbglogger_init();
 
   GUI::RenderLoop();
+
+  // Give cancellable workers a moment to notice the shutdown and unwind.
+  Activities::Shutdown();
+  for (int i = 0; i < 50 && Activities::AnyRunning(); i++)
+    svcSleepThread(100000000ull);
 
   Services::Exit();
   return 0;
