@@ -1,0 +1,8 @@
+# npm/vite build artifacts
+node_modules/
+tsconfig.tsbuildinfo
+
+# NOTE: dist/ is intentionally NOT ignored — the built bundle is packed into
+# the NRO's romfs by CMake and (per the port plan) committed so the docker/CI
+# builds need no Node. Rebuild with `npm run build`, then re-run the CMake
+# configure step. If you prefer building web in CI instead, add `dist/` here.
