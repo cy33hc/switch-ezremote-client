@@ -8,6 +8,7 @@
 #include "config.h"
 #include "clients/remote_client.h"
 #include "clients/webdav.h"
+#include "activity.h"
 #include "pugixml/pugiext.hpp"
 #include "fs.h"
 #include "lang.h"
@@ -231,11 +232,24 @@ static size_t WebDAVPatchRead(void *ptr, size_t size, size_t nmemb, void *userda
     return n > 0 ? (size_t)n : 0;
 }
 
+// Progress callback context for the resumable PATCH upload: the client whose
+// counters are fed, plus the resume offset this attempt continues from.
+struct WebDAVPatchProgressCtx
+{
+    WebDAVClient *client;
+    uint64_t base;
+};
+
 static int WebDAVPatchProgress(void *clientp, curl_off_t dltotal, curl_off_t dlnow,
                                curl_off_t ultotal, curl_off_t ulnow)
 {
-    uint64_t *start = (uint64_t *)clientp;
-    bytes_transfered = *start + (uint64_t)ulnow;
+    WebDAVPatchProgressCtx *ctx = (WebDAVPatchProgressCtx *)clientp;
+    // ulnow is this attempt's cumulative upload; the base carries the resume
+    // offset so the counter reflects the whole file.
+    uint64_t now = ctx->base + (uint64_t)ulnow;
+    ctx->client->SetTransferredBytes(now);
+    bytes_transfered = now; // legacy progress bar until Phase 3
+    Activities::ProgressCurrent(now, ctx->client->TotalBytes());
     return 0;
 }
 
@@ -282,6 +296,9 @@ int WebDAVClient::PatchUpload(const std::string &inputfile, const std::string &p
 
     bytes_transfered = offset;
     prev_tick = Util::GetTick();
+    SetTotalBytes((uint64_t)total_size);
+    // Progress starts at the resume point so the bar shows overall progress.
+    SetTransferredBytes(offset);
 
     curl_easy_setopt(curl, CURLOPT_URL, encoded_url.c_str());
     curl_easy_setopt(curl, CURLOPT_UPLOAD, 1L);
@@ -292,7 +309,10 @@ int WebDAVClient::PatchUpload(const std::string &inputfile, const std::string &p
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, WebDAVPatchProgress);
-    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &offset);
+    WebDAVPatchProgressCtx patch_ctx;
+    patch_ctx.client = this;
+    patch_ctx.base = offset;
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &patch_ctx);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 30L);
@@ -315,6 +335,8 @@ int WebDAVClient::PatchUpload(const std::string &inputfile, const std::string &p
     if (result == CURLE_OK && HTTP_SUCCESS(status))
     {
         bytes_transfered = total_size;
+        SetTransferredBytes((uint64_t)total_size);
+        Activities::ProgressCurrent(TransferredBytes(), TotalBytes());
         ret = 1;
     }
     else if (status == 400 || status == 405 || status == 409 || status == 415 || status == 501)
@@ -342,7 +364,14 @@ int WebDAVClient::Put(const std::string &inputfile, const std::string &path, uin
     bytes_transfered = 0;
     prev_tick = Util::GetTick();
 
-    client->SetProgressFnCallback(&bytes_transfered, UploadProgressCallback);
+    int64_t upload_total = FS::GetSize(inputfile);
+    if (upload_total > 0)
+    {
+        SetTotalBytes((uint64_t)upload_total);
+        ResetTransferredBytes();
+    }
+
+    client->SetProgressFnCallback(static_cast<RemoteClient *>(this), UploadProgressCallback);
     std::string encode_url = this->host_url + CHTTPClient::EncodeUrl(GetFullPath(path));
     long status;
 

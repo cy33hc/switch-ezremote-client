@@ -4,6 +4,7 @@
 #include "common.h"
 #include "clients/remote_client.h"
 #include "clients/baseclient.h"
+#include "activity.h"
 #include "config.h"
 #include "fs.h"
 #include "lang.h"
@@ -21,16 +22,32 @@ BaseClient::~BaseClient()
 int BaseClient::DownloadProgressCallback(void* ptr, double dTotalToDownload, double dNowDownloaded, double dTotalToUpload, double dNowUploaded)
 {
     CHTTPClient::ProgressFnStruct *progress_data = (CHTTPClient::ProgressFnStruct*) ptr;
-    uint64_t *bytes_transfered = (uint64_t *) progress_data->pOwner;
-	*bytes_transfered = dNowDownloaded;
+    // A null owner marks a range request whose progress must not be
+    // mistaken for the main transfer's progress.
+    if (progress_data == nullptr || progress_data->pOwner == nullptr)
+        return 0;
+
+    // pOwner is the client instance (RemoteClient), so two concurrent
+    // transfers on pooled connections cannot overwrite each other's counters.
+    RemoteClient *client = static_cast<RemoteClient *>(progress_data->pOwner);
+    client->SetTransferredBytes((uint64_t)dNowDownloaded);
+    client->SetTotalBytes((uint64_t)dTotalToDownload);
+    bytes_transfered = (uint64_t)dNowDownloaded; // legacy progress bar until Phase 3
+    Activities::ProgressCurrent(client->TransferredBytes(), client->TotalBytes());
     return 0;
 }
 
 int BaseClient::UploadProgressCallback(void* ptr, double dTotalToDownload, double dNowDownloaded, double dTotalToUpload, double dNowUploaded)
 {
     CHTTPClient::ProgressFnStruct *progress_data = (CHTTPClient::ProgressFnStruct*) ptr;
-    uint64_t *bytes_transfered = (uint64_t *) progress_data->pOwner;
-    *bytes_transfered = dNowUploaded;
+    if (progress_data == nullptr || progress_data->pOwner == nullptr)
+        return 0;
+
+    RemoteClient *client = static_cast<RemoteClient *>(progress_data->pOwner);
+    client->SetTransferredBytes((uint64_t)dNowUploaded);
+    client->SetTotalBytes((uint64_t)dTotalToUpload);
+    bytes_transfered = (uint64_t)dNowUploaded; // legacy progress bar until Phase 3
+    Activities::ProgressCurrent(client->TransferredBytes(), client->TotalBytes());
     return 0;
 }
 
@@ -135,7 +152,9 @@ int BaseClient::Get(const std::string &outputfile, const std::string &path, uint
         return 0;
     }
 
-    client->SetProgressFnCallback(&bytes_transfered, DownloadProgressCallback);
+    SetTotalBytes(bytes_to_download);
+    ResetTransferredBytes();
+    client->SetProgressFnCallback(static_cast<RemoteClient *>(this), DownloadProgressCallback);
     std::string encoded_url = this->host_url + CHTTPClient::EncodeUrl(GetFullPath(path));
 
     if (!client->DownloadFile(outputfile, encoded_url, status, offset))
@@ -231,10 +250,10 @@ int BaseClient::GetRange(const std::string &path, void *buffer, uint64_t size, u
     sink.capacity = size;
     sink.written = 0;
 
-    // Keep any progress callback previously installed by Get() on this
-    // (possibly pooled) client from writing chunk progress into the global
-    // bytes_transfered while this range request runs.
-    client->SetProgressFnCallback(&range_progress_sink, DownloadProgressCallback);
+    // Override any progress callback Get() installed on this (possibly pooled)
+    // client: a null owner makes the range request's progress unreported —
+    // those bytes belong to the partitioned job, not a single-file activity.
+    client->SetProgressFnCallback(nullptr, DownloadProgressCallback);
 
     std::string encoded_url = this->host_url + CHTTPClient::EncodeUrl(GetFullPath(path));
     if (!client->Get(encoded_url, headers, res, (void *)RangeBufferWriteCallback, &sink))
@@ -279,10 +298,10 @@ int BaseClient::GetRangeStreamUrl(const std::string &url, void *ctx, uint64_t of
     sink.capacity = size;
     sink.received = 0;
 
-    // Keep any progress callback previously installed by Get() on this
-    // (possibly pooled) client from writing chunk progress into the global
-    // bytes_transfered while this range request runs.
-    client->SetProgressFnCallback(&range_progress_sink, DownloadProgressCallback);
+    // Override any progress callback Get() installed on this (possibly pooled)
+    // client: a null owner makes the range request's progress unreported —
+    // those bytes belong to the partitioned job, not a single-file activity.
+    client->SetProgressFnCallback(nullptr, DownloadProgressCallback);
 
     if (!client->Get(url, headers, res, (void *)RangeStreamWriteCallback, &sink))
     {

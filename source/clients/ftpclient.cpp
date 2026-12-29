@@ -14,6 +14,8 @@
 
 #include "lang.h"
 #include "clients/ftpclient.h"
+#include "activity.h"
+#include "fs.h"
 #include "util.h"
 #include "windows.h"
 
@@ -858,7 +860,7 @@ int FtpClient::FtpXfer(const std::string &localfile, const std::string &path, ft
 	dbuf = static_cast<char *>(malloc(FTP_CLIENT_BUFSIZ));
 	if ((type == FtpClient::filewrite) || (type == FtpClient::filewriteappend))
 	{
-		while ((l = FtpLocalRead(local, dbuf, FTP_CLIENT_BUFSIZ)) > 0)
+		while (!Activities::Stopped() && (l = FtpLocalRead(local, dbuf, FTP_CLIENT_BUFSIZ)) > 0)
 		{
 			if ((c = FtpWrite(dbuf, l, nData)) < l)
 			{
@@ -868,7 +870,7 @@ int FtpClient::FtpXfer(const std::string &localfile, const std::string &path, ft
 	}
 	else
 	{
-		while ((l = FtpRead(dbuf, FTP_CLIENT_BUFSIZ, nData)) > 0)
+		while (!Activities::Stopped() && (l = FtpRead(dbuf, FTP_CLIENT_BUFSIZ, nData)) > 0)
 		{
 			if (FtpLocalWrite(local, dbuf, l) != l)
 			{
@@ -1197,14 +1199,14 @@ int FtpClient::Rmdir(const std::string &path)
  */
 int FtpClient::Rmdir(const std::string &path, bool recursive)
 {
-	if (stop_activity)
+	if (Activities::Stopped())
 		return 1;
 
 	std::vector<DirEntry> list = ListDir(path);
 	int ret;
 	for (int i = 0; i < list.size(); i++)
 	{
-		if (stop_activity)
+		if (Activities::Stopped())
 			return 1;
 
 		if (list[i].isDir && recursive)
@@ -1221,6 +1223,7 @@ int FtpClient::Rmdir(const std::string &path, bool recursive)
 		else
 		{
 			sprintf(activity_message, "%s %s\n", lang_strings[STR_DELETING], list[i].path.c_str());
+			Activities::ItemCurrent(list[i].path);
 			ret = Delete(list[i].path);
 			if (ret == 0)
 			{
@@ -1278,6 +1281,11 @@ bool FtpClient::FileExists(const std::string &path)
 
 int FtpClient::Get(const std::string &outputfile, const std::string &path, uint64_t offset)
 {
+	uint64_t transfer_total = 0;
+	if (Size(path, &transfer_total))
+		SetTotalBytes(transfer_total);
+	ResetTransferredBytes();
+
 	mp_ftphandle->offset = offset;
 	if (offset == 0)
 		return FtpXfer(outputfile, path, mp_ftphandle, FtpClient::fileread, FtpClient::transfermode::image);
@@ -1371,6 +1379,11 @@ int FtpClient::GetRangeStream(const std::string &path, void *ctx, uint64_t offse
 
 int FtpClient::Put(const std::string &inputfile, const std::string &path, uint64_t offset)
 {
+	int64_t transfer_total = FS::GetSize(inputfile);
+	if (transfer_total > 0)
+		SetTotalBytes((uint64_t)transfer_total);
+	ResetTransferredBytes();
+
 	mp_ftphandle->offset = offset;
 	if (offset == 0)
 		return FtpXfer(inputfile, path, mp_ftphandle, FtpClient::filewrite, FtpClient::transfermode::image);

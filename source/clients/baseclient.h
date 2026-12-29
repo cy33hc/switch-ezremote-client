@@ -53,13 +53,6 @@ protected:
     bool connected = false;
     bool range_supported = false;
 
-    // Sink for the HTTP client's progress callback during range requests.
-    // The library never unsets a progress callback once set, so a client
-    // that previously ran Get() would otherwise keep writing its chunk
-    // progress into the global bytes_transfered during GetRange() too.
-    // Redirecting to this member keeps range requests from clobbering it.
-    int64_t range_progress_sink;
-
     // Streams [offset, offset + size) of an already-resolved URL into cb as
     // the bytes arrive. Subclasses with custom URL resolution (e.g. GitHub
     // release assets) reuse this instead of GetRangeStream.

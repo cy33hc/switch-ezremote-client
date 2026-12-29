@@ -11,6 +11,7 @@
 #include <archive_entry.h>
 #include "clients/remote_client.h"
 #include "clients/ftpclient.h"
+#include "activity.h"
 #include "common.h"
 #include "fs.h"
 #include "lang.h"
@@ -84,6 +85,7 @@ namespace ZipUtil
 
             seek += written;
             bytes_transfered += read;
+            Activities::ProgressCurrent(bytes_transfered, bytes_to_download);
         }
 
         free(buf);
@@ -139,7 +141,7 @@ namespace ZipUtil
             do
             {
                 dirent = readdir(dfd);
-                if (stop_activity)
+                if (Activities::Stopped())
                     return 1;
                 if (dirent != NULL && strcmp(dirent->d_name, ".") != 0 && strcmp(dirent->d_name, "..") != 0)
                 {
@@ -156,6 +158,7 @@ namespace ZipUtil
                     else
                     {
                         sprintf(activity_message, "%s %s", lang_strings[STR_COMPRESSING], new_path);
+                        Activities::ItemCurrent(new_path);
                         ret = ZipAddFile(a, new_path, filename_start);
                     }
 
@@ -175,6 +178,7 @@ namespace ZipUtil
         else
         {
             sprintf(activity_message, "%s %s", lang_strings[STR_COMPRESSING], path.c_str());
+            Activities::ItemCurrent(path);
             return ZipAddFile(a, path, filename_start);
         }
 
@@ -269,6 +273,7 @@ namespace ZipUtil
             }
             current_progress += len;
             bytes_transfered = current_progress;
+            Activities::ProgressCurrent(current_progress, bytes_to_download);
 
             write_len = FS::Write(fd, buffer, len);
             if (write_len != len)
@@ -372,6 +377,7 @@ namespace ZipUtil
             }
 
             snprintf(activity_message, 255, "%s: %s", lang_strings[STR_EXTRACTING], pathname);
+            Activities::ItemCurrent(pathname);
             bytes_transfered = 0;
             prev_tick = Util::GetTick();
 
@@ -538,7 +544,7 @@ namespace ZipUtil
 
         for (;;)
         {
-            if (stop_activity)
+            if (Activities::Stopped())
                 break;
 
             ret = archive_read_next_header(a, &e);

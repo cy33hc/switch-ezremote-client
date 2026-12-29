@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include "lang.h"
+#include "activity.h"
 #include "smbclient.h"
 #include "windows.h"
 #include "util.h"
@@ -143,14 +144,14 @@ int SmbClient::_Rmdir(const std::string &ppath)
  */
 int SmbClient::Rmdir(const std::string &path, bool recursive)
 {
-	if (stop_activity)
+	if (Activities::Stopped())
 		return 1;
 
 	std::vector<DirEntry> list = ListDir(path);
 	int ret;
 	for (int i = 0; i < list.size(); i++)
 	{
-		if (stop_activity)
+		if (Activities::Stopped())
 			return 1;
 
 		if (list[i].isDir && recursive)
@@ -167,6 +168,7 @@ int SmbClient::Rmdir(const std::string &path, bool recursive)
 		else
 		{
 			snprintf(activity_message, 1023, "%s %s\n", lang_strings[STR_DELETING], list[i].path.c_str());
+			Activities::ItemCurrent(list[i].path);
 			ret = Delete(list[i].path);
 			if (ret == 0)
 			{
@@ -223,7 +225,11 @@ int SmbClient::Get(const std::string &outputfile, const std::string &ppath, uint
 	int count = 0;
 	bytes_transfered = 0;
 	prev_tick = Util::GetTick();
-	while ((count = smb2_read(smb2, in, buff, SMB_CLIENT_BUFFER_SIZE)) > 0)
+	SetTotalBytes(bytes_to_download);
+	// A resumed Get continues the byte counter at the resume offset, so the
+	// progress bar reflects the whole file, not just this attempt.
+	SetTransferredBytes(offset);
+	while (!Activities::Stopped() && (count = smb2_read(smb2, in, buff, SMB_CLIENT_BUFFER_SIZE)) > 0)
 	{
 		if (count < 0)
 		{
@@ -235,6 +241,8 @@ int SmbClient::Get(const std::string &outputfile, const std::string &ppath, uint
 		}
 		FS::Write(out, buff, count);
 		bytes_transfered += count;
+		AddTransferredBytes((uint64_t)count);
+		Activities::ProgressCurrent(TransferredBytes(), TotalBytes());
 	}
 	FS::Close(out);
 	smb2_close(smb2, in);
@@ -381,6 +389,8 @@ int SmbClient::Put(const std::string &inputfile, const std::string &ppath, uint6
 		return 0;
 	}
 	bytes_to_download = local_size - offset;
+	SetTotalBytes((uint64_t)local_size);
+	SetTransferredBytes(offset);
 
 	int in = FS::OpenRead(inputfile);
 	if (in < 0)
@@ -410,7 +420,7 @@ int SmbClient::Put(const std::string &inputfile, const std::string &ppath, uint6
 	int count = 0;
 	bytes_transfered = 0;
 	prev_tick = Util::GetTick();
-	while ((count = FS::Read(in, buff, SMB_CLIENT_BUFFER_SIZE)) > 0)
+	while (!Activities::Stopped() && (count = FS::Read(in, buff, SMB_CLIENT_BUFFER_SIZE)) > 0)
 	{
 		if (count < 0)
 		{
@@ -422,6 +432,8 @@ int SmbClient::Put(const std::string &inputfile, const std::string &ppath, uint6
 		}
 		smb2_write(smb2, out, buff, count);
 		bytes_transfered += count;
+		AddTransferredBytes((uint64_t)count);
+		Activities::ProgressCurrent(TransferredBytes(), TotalBytes());
 	}
 	FS::Close(in);
 	smb2_close(smb2, out);

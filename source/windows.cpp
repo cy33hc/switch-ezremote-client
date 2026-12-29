@@ -8,6 +8,7 @@
 #include "config.h"
 #include "gui.h"
 #include "actions.h"
+#include "activity.h"
 #include "util.h"
 #include "lang.h"
 #include "ime_dialog.h"
@@ -1424,6 +1425,18 @@ namespace Windows
                 if (ImGui::Button(lang_strings[STR_CANCEL]))
                 {
                     stop_activity = true;
+                    // Transition bridge: also cancel the newest running native
+                    // activity through the tracker (removed with this dialog
+                    // in Phase 3).
+                    std::vector<Activity> activities = Activities::Snapshot();
+                    for (int i = (int) activities.size() - 1; i >= 0; i--)
+                    {
+                        if (activities[i].state == ACTIVITY_RUNNING)
+                        {
+                            Activities::Cancel(activities[i].id);
+                            break;
+                        }
+                    }
                     SetModalMode(false);
                 }
                 if (stop_activity)

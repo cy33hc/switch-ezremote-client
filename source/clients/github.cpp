@@ -188,7 +188,8 @@ int GithubClient::Get(const std::string &outputfile, const std::string &path, ui
         return 0;
     }
 
-    client->SetProgressFnCallback(&bytes_transfered, DownloadProgressCallback);
+    ResetTransferredBytes();
+    client->SetProgressFnCallback(static_cast<RemoteClient *>(this), DownloadProgressCallback);
     std::string encoded_url = this->m_download_url + CHTTPClient::EncodeUrl(m_assets[path_parts[0]][path_parts[1]].url);
     if (client->DownloadFile(outputfile, encoded_url, status, offset))
     {
@@ -260,7 +261,9 @@ bool GithubClient::ParseReleases()
     if (!releases_parsed)
     {
         std::string encoded_url = this->host_url + this->base_path + "?per_page=100&page=1";
-        client->SetProgressFnCallback(&bytes_transfered, DownloadProgressCallback);
+        // The release-listing fetch is not a tracked transfer: a null owner
+        // keeps its progress out of the activity.
+        client->SetProgressFnCallback(nullptr, DownloadProgressCallback);
         if (client->Get(encoded_url, headers, res))
         {
             if (HTTP_SUCCESS(res.iCode))

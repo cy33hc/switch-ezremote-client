@@ -68,7 +68,6 @@ enum OverWriteType
     OVERWRITE_ALL
 };
 
-static Thread bk_activity_thid;
 static Thread smb_keep_alive_thid;
 static Thread ftp_keep_alive_thid;
 
