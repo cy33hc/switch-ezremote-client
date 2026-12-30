@@ -3764,7 +3764,7 @@ namespace HttpServer
                                     &HandleRequest, nullptr,
                                     MHD_OPTION_EXTERNAL_LOGGER, &MhdLog, nullptr,
                                     MHD_OPTION_THREAD_STACK_SIZE, (size_t)(256 * 1024),
-                                    MHD_OPTION_CONNECTION_TIMEOUT, (unsigned int)15,
+                                    MHD_OPTION_CONNECTION_TIMEOUT, (unsigned int)90,
                                     MHD_OPTION_NOTIFY_COMPLETED, &RequestCompleted, nullptr,
                                     MHD_OPTION_SOCK_ADDR_LEN, (socklen_t)sizeof(addr),
                                     (const struct sockaddr *)&addr,
