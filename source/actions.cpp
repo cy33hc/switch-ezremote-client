@@ -50,10 +50,12 @@ namespace Actions
     {
         std::shared_ptr<RemoteClient> held;
 
-        ThreadClient()
+        // Defaults to the site the native UI is browsing; web copy jobs pass
+        // their own site settings so a worker never uses the wrong connection.
+        explicit ThreadClient(const RemoteSettings *settings = remote_settings)
         {
-            if (remote_settings != nullptr)
-                held = RemotePool::AcquireShared(*remote_settings);
+            if (settings != nullptr)
+                held = RemotePool::AcquireShared(*settings);
             RemotePool::SetThreadClient(held.get());
         }
 
@@ -174,6 +176,9 @@ namespace Actions
         int file;       // shared part-file descriptor, opened by the caller
         int state_file; // shared progress sidecar descriptor, may be -1
         uint64_t activity_id; // the download thread's activity, for progress + cancel
+        const RemoteSettings *settings; // site profile the workers pool connections from
+        ParallelProgressFn progress_fn; // web jobs: hook instead of the activity feed
+        void *progress_arg;
     };
 
     // One worker per partition. resume_at is the first byte still missing in
@@ -656,13 +661,14 @@ namespace Actions
         return true;
     }
 
-    static int DownloadFileResumable(const char *src, const char *dest, uint64_t total_size)
+    // Single-stream download with resume, on an explicit client (web copy
+    // jobs); `retries` comes from the site snapshot, not the global settings.
+    int DownloadFileResumable(RemoteClient *client, const char *src, const char *dest, uint64_t total_size, int retries)
     {
-        RemoteClient *client = RemotePool::CurrentClient();
         std::string dest_path = dest;
         std::string part = PartialPath(dest_path);
         std::string state_path = part + ".state";
-        int attempts = remote_settings->transfer_retries + 1;
+        int attempts = retries + 1;
 
         // A part file left behind by a parallel download holds scattered
         // pieces rather than a contiguous prefix, so its size is not a valid
@@ -717,12 +723,19 @@ namespace Actions
 
             if (attempt + 1 < attempts)
             {
-                SetRetryMessage(attempt + 1, remote_settings->transfer_retries);
+                SetRetryMessage(attempt + 1, retries);
                 SleepUnlessStopped(1000000);
             }
         }
 
         return 0;
+    }
+
+    // Native UI wrapper: browsing client + the current site's retry count.
+    static int DownloadFileResumableCurrent(const char *src, const char *dest, uint64_t total_size)
+    {
+        return DownloadFileResumable(RemotePool::CurrentClient(), src, dest, total_size,
+                                     remote_settings->transfer_retries);
     }
 
     static void ParallelJobError(ParallelJob *job, const char *fmt, ...)
@@ -768,9 +781,16 @@ namespace Actions
         }
     }
 
-    // Feeds the activity with the aggregate landed count.
+    // Feeds the progress hook (web jobs) or the activity with the aggregate
+    // landed count.
     static void ParallelProgressAdd(const ParallelJob *job)
     {
+        if (job->progress_fn != nullptr)
+        {
+            job->progress_fn(job->progress_arg, job->total_landed);
+            return;
+        }
+
         if (job->activity_id != 0)
             Activities::Progress(job->activity_id, job->total_landed, job->total_size);
     }
@@ -1042,7 +1062,7 @@ namespace Actions
             return;
         }
 
-        ThreadClient thread_client;
+        ThreadClient thread_client(job->settings);
         if (thread_client.held == nullptr)
         {
             // This partition cannot be downloaded; the job ends incomplete
@@ -1061,7 +1081,13 @@ namespace Actions
         // ParallelStreamData, because ParallelPublish takes ownership of each
         // full piece. Nothing to pre-allocate or free here.
 
-        const int attempts = remote_settings->transfer_retries + 1;
+        int retries = (job->settings != nullptr) ? job->settings->transfer_retries
+                                                 : remote_settings->transfer_retries;
+        if (retries < 0)
+            retries = 0;
+        else if (retries > 20)
+            retries = 20;
+        const int attempts = retries + 1;
         uint64_t next_offset = arg->resume_at;
         bool streamed = false;
 
@@ -1112,7 +1138,7 @@ namespace Actions
                              arg->index, (unsigned long long)next_offset, client->LastResponse());
             if (attempt + 1 < attempts)
             {
-                ParallelSetRetryMessage(job, attempt + 1, remote_settings->transfer_retries);
+                ParallelSetRetryMessage(job, attempt + 1, retries);
                 ParallelSleepUnlessStopped(job, 1000000);
             }
 
@@ -1244,18 +1270,30 @@ namespace Actions
         }
     }
 
-    static int DownloadFileParallelBody(const char *src, const char *dest, uint64_t total_size)
+    // Parameterized by site/client/progress hook so web copy jobs run on a
+    // pooled connection instead of the browsing client. The client itself is
+    // only used by the single-stream fallbacks; the workers pool their own
+    // connections from `settings`.
+    static int DownloadFileParallelBody(const RemoteSettings *settings, RemoteClient *client, const char *src,
+                                        const char *dest, uint64_t total_size,
+                                        ParallelProgressFn progress_fn, void *progress_arg)
     {
         std::string dest_path = dest;
         std::string part = PartialPath(dest_path);
         std::string state_path = part + ".state";
         parallel_error[0] = '\0';
 
-        int num_threads = remote_settings->parallel_download_threads;
+        int num_threads = settings->parallel_download_threads;
         if (num_threads < 1)
             num_threads = 1;
         if (num_threads > MAX_PARALLEL_DOWNLOAD_THREADS)
             num_threads = MAX_PARALLEL_DOWNLOAD_THREADS;
+
+        int retries = settings->transfer_retries;
+        if (retries < 0)
+            retries = 0;
+        else if (retries > 20)
+            retries = 20;
 
         const uint64_t part_size = (total_size + (uint64_t)num_threads - 1) / (uint64_t)num_threads;
 
@@ -1397,7 +1435,7 @@ namespace Actions
                 // single-stream resumable download.
                 FS::Rm(state_path);
                 FS::Rm(part);
-                return DownloadFileResumable(src, dest, total_size);
+                return DownloadFileResumable(client, src, dest, total_size, retries);
             }
 
             // The sidecar is mandatory: every parallel run must leave one
@@ -1408,7 +1446,7 @@ namespace Actions
             {
                 FS::Close(part_file);
                 FS::Rm(part);
-                return DownloadFileResumable(src, dest, total_size);
+                return DownloadFileResumable(client, src, dest, total_size, retries);
             }
             FS::Write(f, &st, (uint32_t)sizeof(st));
             FS::Close(f);
@@ -1462,6 +1500,9 @@ namespace Actions
         // Captured on the download thread, whose activity the part/writer
         // threads report into and which a cancel stops.
         job.activity_id = Activities::CurrentId();
+        job.settings = settings;
+        job.progress_fn = progress_fn;
+        job.progress_arg = progress_arg;
 
         // One writer lands pieces as they arrive, in any order; one worker
         // per partition streams its range and publishes the pieces.
@@ -1486,7 +1527,7 @@ namespace Actions
                 FS::Close(state_file);
             FS::Rm(state_path);
             FS::Rm(part);
-            return DownloadFileResumable(src, dest, total_size);
+            return DownloadFileResumable(client, src, dest, total_size, retries);
         }
 
         ParallelPartArg args[MAX_PARALLEL_DOWNLOAD_THREADS];
@@ -1560,7 +1601,9 @@ namespace Actions
 
     // Parallel partitioned download: a second job waits for the first because
     // the pipeline state is global; the wait is cancellable.
-    static int DownloadFileParallel(const char *src, const char *dest, uint64_t total_size)
+    static int DownloadFileParallelLocked(const RemoteSettings *settings, RemoteClient *client,
+                                          const char *src, const char *dest, uint64_t total_size,
+                                          ParallelProgressFn progress_fn, void *progress_arg)
     {
         const uint64_t pipeline_wait_id = Activities::CurrentId();
         while (!parallel_job_mutex.try_lock())
@@ -1571,9 +1614,23 @@ namespace Actions
         }
         Activities::MessageCurrent("");
 
-        int ret = DownloadFileParallelBody(src, dest, total_size);
+        int ret = DownloadFileParallelBody(settings, client, src, dest, total_size, progress_fn, progress_arg);
         parallel_job_mutex.unlock();
         return ret;
+    }
+
+    // Native UI: current site + browsing client, activity feed for progress.
+    static int DownloadFileParallelCurrent(const char *src, const char *dest, uint64_t total_size)
+    {
+        return DownloadFileParallelLocked(remote_settings, RemotePool::CurrentClient(), src, dest, total_size,
+                                          nullptr, nullptr);
+    }
+
+    // Web server: explicit site snapshot + pooled client, progress hook.
+    int DownloadFileParallel(const RemoteSettings *settings, RemoteClient *client, const char *src,
+                             const char *dest, uint64_t total_size, ParallelProgressFn progress_fn, void *progress_arg)
+    {
+        return DownloadFileParallelLocked(settings, client, src, dest, total_size, progress_fn, progress_arg);
     }
 
     // Uploads through "<dest>.part" and resumes from the remote temporary
@@ -1842,8 +1899,8 @@ namespace Actions
                 RemotePool::CurrentClient()->SupportsRange(src))
             {
                 if (remote_settings->parallel_download_threads > 1)
-                    return DownloadFileParallel(src, dest, total_size);
-                return DownloadFileResumable(src, dest, total_size);
+                    return DownloadFileParallelCurrent(src, dest, total_size);
+                return DownloadFileResumableCurrent(src, dest, total_size);
             }
             return RemotePool::CurrentClient()->Get(dest, src);
         }
@@ -2814,6 +2871,89 @@ namespace Actions
         FS::Rm(local_tmp);
         RefreshRemoteFiles(false);
         sprintf(remote_file_to_select, "%s", temp_file.c_str());
+    }
+
+    // ---------- client-parameterized remote tree helpers (web server) ----------
+    // For HTTP worker threads: take the client explicitly instead of CurrentClient().
+
+    // Depth cap for remote tree walks (a symlink loop would otherwise recurse
+    // until the stack dies), same as the local CopyTree/MoveTree.
+    static const int kMaxRemoteTreeDepth = 64;
+
+    static std::string RemoteChildPath(const std::string &folder, const std::string &name)
+    {
+        std::string path = folder;
+        if (!path.empty() && path[path.size() - 1] != '/')
+            path += "/";
+        return path + name;
+    }
+
+    static bool IsSelfOrParentEntry(const std::string &name)
+    {
+        return strcmp(name.c_str(), ".") == 0 || strcmp(name.c_str(), "..") == 0;
+    }
+
+    bool DeleteRemoteTree(RemoteClient *client, const std::string &path, int depth)
+    {
+        if (client == nullptr || depth > kMaxRemoteTreeDepth)
+            return false;
+
+        // The walk happens here instead of the client's own Rmdir(path, true):
+        // those implementations write to the native activity/status globals.
+        std::vector<DirEntry> entries = client->ListDir(path);
+        for (size_t i = 0; i < entries.size(); i++)
+        {
+            const DirEntry &entry = entries[i];
+            if (IsSelfOrParentEntry(entry.name))
+                continue;
+
+            if (entry.isDir)
+            {
+                if (!DeleteRemoteTree(client, entry.path, depth + 1))
+                    return false;
+            }
+            else if (!client->Delete(entry.path))
+            {
+                return false;
+            }
+        }
+
+        // recursive=true: clients' Rmdir(path, false) DELETEs ".." and fails; the walk above emptied the folder.
+        return client->Rmdir(path, true) != 0;
+    }
+
+    bool CopyRemoteTree(RemoteClient *client, const std::string &src, const std::string &dest, bool is_dir, int depth)
+    {
+        if (client == nullptr || depth > kMaxRemoteTreeDepth)
+            return false;
+
+        if (!is_dir)
+        {
+            // Only WebDAV has a server-side Copy, so every other writable
+            // client streams the file through a local staging file.
+            const std::string stage = FS::CreateTempFile("web_remote");
+            if (stage.empty())
+                return false;
+
+            const bool ok = client->Get(stage, src) != 0 && client->Put(stage, dest) != 0;
+            FS::Rm(stage);
+            return ok;
+        }
+
+        if (!client->Mkdir(dest))
+            return false;
+
+        std::vector<DirEntry> entries = client->ListDir(src);
+        for (size_t i = 0; i < entries.size(); i++)
+        {
+            const DirEntry &entry = entries[i];
+            if (IsSelfOrParentEntry(entry.name))
+                continue;
+
+            if (!CopyRemoteTree(client, entry.path, RemoteChildPath(dest, entry.name), entry.isDir, depth + 1))
+                return false;
+        }
+        return true;
     }
 
 }

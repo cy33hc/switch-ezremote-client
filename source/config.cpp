@@ -2,7 +2,13 @@
 #include <cstring>
 #include <map>
 
+extern "C"
+{
+#include <pthread.h>
+}
+
 #include "config.h"
+#include "server/http_server.h"
 #include "fs.h"
 #include "lang.h"
 #include "base64.h"
@@ -18,12 +24,16 @@ unsigned char cipher_iv[16] = {'Y', 'p', '3', 's', '6', 'v', '9', 'y', '$', 'B',
 
 bool swap_xo;
 bool show_activity_dialog = true;
+bool show_hidden_files;
 char local_directory[255];
 char remote_directory[255];
+char temp_folder[256];
 char app_ver[6];
 char last_site[32];
+char web_last_site[32];
 char display_site[32];
 char language[128];
+char favorite_urls[MAX_FAVORITE_URLS][512];
 int max_edit_file_size;
 std::vector<std::string> sites;
 std::map<std::string, RemoteSettings> site_settings;
@@ -33,6 +43,9 @@ RemoteSettings *remote_settings;
 RemoteClient *remoteclient;
 std::vector<std::string> http_servers;
 std::vector<std::string> langs;
+
+// Serializes ini writes: HTTP threads and the native UI both save configs and the ini layer isn't re-entrant.
+static pthread_mutex_t g_config_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 namespace CONFIG
 {
@@ -87,6 +100,9 @@ namespace CONFIG
         show_activity_dialog = ReadBool(CONFIG_GLOBAL, CONFIG_SHOW_ACTIVITY_DIALOG, true);
         WriteBool(CONFIG_GLOBAL, CONFIG_SHOW_ACTIVITY_DIALOG, show_activity_dialog);
 
+        show_hidden_files = ReadBool(CONFIG_GLOBAL, CONFIG_SHOW_HIDDEN_FILES, false);
+        WriteBool(CONFIG_GLOBAL, CONFIG_SHOW_HIDDEN_FILES, show_hidden_files);
+
         sprintf(language, "%s", ReadString(CONFIG_GLOBAL, CONFIG_LANGUAGE, ""));
         WriteString(CONFIG_GLOBAL, CONFIG_LANGUAGE, language);
 
@@ -96,8 +112,22 @@ namespace CONFIG
         sprintf(remote_directory, "%s", ReadString(CONFIG_GLOBAL, CONFIG_REMOTE_DIRECTORY, "/"));
         WriteString(CONFIG_GLOBAL, CONFIG_REMOTE_DIRECTORY, remote_directory);
 
+        sprintf(temp_folder, ReadString(CONFIG_GLOBAL, CONFIG_TMP_FOLDER_PATH, TMP_FOLDER_PATH));
+        WriteString(CONFIG_GLOBAL, CONFIG_TMP_FOLDER_PATH, temp_folder);
+
+        if (!FS::FolderExists(temp_folder))
+        {
+            FS::MkDirs(temp_folder);
+        }
+
         max_edit_file_size = ReadInt(CONFIG_GLOBAL, CONFIG_MAX_EDIT_FILE_SIZE, MAX_EDIT_FILE_SIZE);
         WriteInt(CONFIG_GLOBAL, CONFIG_MAX_EDIT_FILE_SIZE, max_edit_file_size);
+
+        // The compressed-files folder for web downloads; defaults to the temp
+        // folder, which always exists. The global itself lives in the HTTP server.
+        snprintf(compressed_file_path, sizeof(compressed_file_path), "%s",
+                 ReadString(CONFIG_HTTP_SERVER, CONFIG_HTTP_SERVER_COMPRESSED_FILE_PATH, TMP_FOLDER_PATH));
+        WriteString(CONFIG_HTTP_SERVER, CONFIG_HTTP_SERVER_COMPRESSED_FILE_PATH, compressed_file_path);
 
         for (int i = 0; i < sites.size(); i++)
         {
@@ -130,6 +160,9 @@ namespace CONFIG
             sprintf(setting.http_server_type, "%s", ReadString(sites[i].c_str(), CONFIG_REMOTE_HTTP_SERVER_TYPE, HTTP_SERVER_APACHE));
             WriteString(sites[i].c_str(), CONFIG_REMOTE_HTTP_SERVER_TYPE, setting.http_server_type);
 
+            sprintf(setting.default_directory, "%s", ReadString(sites[i].c_str(), CONFIG_REMOTE_DEFAULT_DIRECTORY, "/"));
+            WriteString(sites[i].c_str(), CONFIG_REMOTE_DEFAULT_DIRECTORY, setting.default_directory);
+
             setting.resume_file_size = ReadInt(sites[i].c_str(), CONFIG_RESUME_FILE_SIZE, DEFAULT_RESUME_FILE_SIZE);
             if (setting.resume_file_size < 0)
                 setting.resume_file_size = DEFAULT_RESUME_FILE_SIZE;
@@ -156,6 +189,20 @@ namespace CONFIG
         sprintf(last_site, "%s", ReadString(CONFIG_GLOBAL, CONFIG_LAST_SITE, sites[0].c_str()));
         WriteString(CONFIG_GLOBAL, CONFIG_LAST_SITE, last_site);
 
+        // The web UI selects a site independently of the native UI's last_site.
+        sprintf(web_last_site, "%s", ReadString(CONFIG_GLOBAL, CONFIG_WEB_LAST_SITE, last_site));
+        if (site_settings.find(std::string(web_last_site)) == site_settings.end())
+            sprintf(web_last_site, "%s", last_site);
+        WriteString(CONFIG_GLOBAL, CONFIG_WEB_LAST_SITE, web_last_site);
+
+        for (int i = 0; i < MAX_FAVORITE_URLS; i++)
+        {
+            char index[12];
+            snprintf(index, sizeof(index), "%d", i);
+            snprintf(favorite_urls[i], sizeof(favorite_urls[i]), "%s", ReadString(CONFIG_FAVORITE_URLS, index, ""));
+            WriteString(CONFIG_FAVORITE_URLS, index, favorite_urls[i]);
+        }
+
         remote_settings = &site_settings[std::string(last_site)];
 
         WriteIniFile(CONFIG_INI_FILE);
@@ -164,6 +211,7 @@ namespace CONFIG
 
     void SaveConfig()
     {
+        pthread_mutex_lock(&g_config_mutex);
         OpenIniFile(CONFIG_INI_FILE);
 
         std::string encrypted_password;
@@ -187,14 +235,20 @@ namespace CONFIG
         WriteString(CONFIG_GLOBAL, CONFIG_LAST_SITE, last_site);
         WriteIniFile(CONFIG_INI_FILE);
         CloseIniFile();
+        pthread_mutex_unlock(&g_config_mutex);
     }
 
     void SaveGlobalConfig()
     {
+        pthread_mutex_lock(&g_config_mutex);
         OpenIniFile(CONFIG_INI_FILE);
 
         WriteString(CONFIG_GLOBAL, CONFIG_LANGUAGE, language);
         WriteBool(CONFIG_GLOBAL, CONFIG_SHOW_ACTIVITY_DIALOG, show_activity_dialog);
+        WriteBool(CONFIG_GLOBAL, CONFIG_SHOW_HIDDEN_FILES, show_hidden_files);
+        WriteString(CONFIG_GLOBAL, CONFIG_TMP_FOLDER_PATH, temp_folder);
+        WriteString(CONFIG_HTTP_SERVER, CONFIG_HTTP_SERVER_COMPRESSED_FILE_PATH, compressed_file_path);
+        WriteString(CONFIG_GLOBAL, CONFIG_WEB_LAST_SITE, web_last_site);
         // Resume size, retries and parallel download threads are per server,
         // so persist them for the current site as well (the settings popup
         // edits them).
@@ -204,8 +258,106 @@ namespace CONFIG
 
         WriteIniFile(CONFIG_INI_FILE);
         CloseIniFile();
+        pthread_mutex_unlock(&g_config_mutex);
 
         Lang::SyncRequest();
+    }
+
+    void SaveSiteConfig(const std::string &site)
+    {
+        pthread_mutex_lock(&g_config_mutex);
+
+        std::map<std::string, RemoteSettings>::iterator it = site_settings.find(site);
+        if (it == site_settings.end())
+        {
+            pthread_mutex_unlock(&g_config_mutex);
+            return;
+        }
+
+        RemoteSettings *setting = &it->second;
+        OpenIniFile(CONFIG_INI_FILE);
+
+        std::string encrypted_text;
+        if (strlen(setting->password) > 0)
+            Encrypt(setting->password, encrypted_text);
+        else
+            encrypted_text = setting->password;
+
+        WriteString(site.c_str(), CONFIG_REMOTE_SERVER, setting->server);
+        WriteString(site.c_str(), CONFIG_REMOTE_SERVER_USER, setting->username);
+        WriteString(site.c_str(), CONFIG_REMOTE_SERVER_PASSWORD, encrypted_text.c_str());
+        WriteString(site.c_str(), CONFIG_REMOTE_HTTP_SERVER_TYPE, setting->http_server_type);
+        WriteString(site.c_str(), CONFIG_REMOTE_DEFAULT_DIRECTORY, setting->default_directory);
+        WriteInt(site.c_str(), CONFIG_RESUME_FILE_SIZE, setting->resume_file_size);
+        WriteInt(site.c_str(), CONFIG_TRANSFER_RETRIES, setting->transfer_retries);
+        WriteInt(site.c_str(), CONFIG_PARALLEL_DOWNLOAD_THREADS, setting->parallel_download_threads);
+
+        WriteIniFile(CONFIG_INI_FILE);
+        CloseIniFile();
+        pthread_mutex_unlock(&g_config_mutex);
+    }
+
+    // Persists just the selected site name (the web servers dialog can move
+    // the selection without touching the profile itself).
+    void SaveWebSite(const std::string &site)
+    {
+        pthread_mutex_lock(&g_config_mutex);
+        OpenIniFile(CONFIG_INI_FILE);
+        WriteString(CONFIG_GLOBAL, CONFIG_WEB_LAST_SITE, site.c_str());
+        WriteIniFile(CONFIG_INI_FILE);
+        CloseIniFile();
+        pthread_mutex_unlock(&g_config_mutex);
+    }
+
+    void SaveFavoriteUrl(int index, char *url)
+    {
+        if (index < 0 || index >= MAX_FAVORITE_URLS)
+            return;
+
+        pthread_mutex_lock(&g_config_mutex);
+        OpenIniFile(CONFIG_INI_FILE);
+        char idx[12];
+        snprintf(idx, sizeof(idx), "%d", index);
+        WriteString(CONFIG_FAVORITE_URLS, idx, url);
+        WriteIniFile(CONFIG_INI_FILE);
+        CloseIniFile();
+        pthread_mutex_unlock(&g_config_mutex);
+    }
+
+    // Web UI password persistence: stored encrypted like site passwords; GetWebPassword decrypts, SetWebPassword encrypts.
+    std::string GetWebPassword()
+    {
+        pthread_mutex_lock(&g_config_mutex);
+        OpenIniFile(CONFIG_INI_FILE);
+        std::string stored = ReadString(CONFIG_HTTP_SERVER, CONFIG_HTTP_SERVER_WEB_PASSWORD, "");
+        CloseIniFile();
+        pthread_mutex_unlock(&g_config_mutex);
+
+        if (stored.empty())
+            return "";
+
+        std::string plain;
+        if (Decrypt(stored, plain) == 0)
+            return "";
+        return plain;
+    }
+
+    void SetWebPassword(const std::string &plain)
+    {
+        std::string encrypted;
+        if (!plain.empty())
+        {
+            Encrypt(plain, encrypted);
+            if (encrypted.empty())
+                return; // encryption failed: keep whatever is stored
+        }
+
+        pthread_mutex_lock(&g_config_mutex);
+        OpenIniFile(CONFIG_INI_FILE);
+        WriteString(CONFIG_HTTP_SERVER, CONFIG_HTTP_SERVER_WEB_PASSWORD, encrypted.c_str());
+        WriteIniFile(CONFIG_INI_FILE);
+        CloseIniFile();
+        pthread_mutex_unlock(&g_config_mutex);
     }
 
     void SetClientType(RemoteSettings *setting)

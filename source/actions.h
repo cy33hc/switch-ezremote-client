@@ -74,6 +74,23 @@ namespace Actions
     // Creates the client that matches a site's URL scheme, without connecting.
     RemoteClient *CreateRemoteClient(RemoteSettings *settings);
 
+    // ---- web-server helpers ----
+    // Take the client/site explicitly instead of the browsing client, so HTTP
+    // worker threads can run transfers on pooled connections. A progress hook
+    // replaces the activity feed for web jobs.
+    typedef void (*ParallelProgressFn)(void *arg, uint64_t landed);
+
+    // Single-stream download with resume; retries comes from the site snapshot.
+    int DownloadFileResumable(RemoteClient *client, const char *src, const char *dest, uint64_t total_size, int retries);
+    // Partitioned download over the site's pooled connections.
+    int DownloadFileParallel(const RemoteSettings *settings, RemoteClient *client, const char *src, const char *dest,
+                             uint64_t total_size, ParallelProgressFn progress_fn, void *progress_arg);
+
+    // Remote tree walks for the web server (files/folders without server-side
+    // tree operations; cancellation flows through the clients' transfers).
+    bool DeleteRemoteTree(RemoteClient *client, const std::string &path, int depth = 0);
+    bool CopyRemoteTree(RemoteClient *client, const std::string &src, const std::string &dest, bool is_dir, int depth = 0);
+
     void RefreshLocalFiles(bool apply_filter);
     void RefreshRemoteFiles(bool apply_filter);
     void HandleChangeLocalDirectory(const DirEntry entry);

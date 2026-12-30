@@ -24,6 +24,9 @@ namespace FS
     bool FileExists(const std::string &path);
     bool FolderExists(const std::string &path);
 
+    // 1 when the path is a folder, 0 when it is a file, -1 when it does not exist.
+    int IsFolder(const std::string &path);
+
     bool Rename(const std::string &from, const std::string &to);
 
     // creates file (if it exists, truncates size to 0)
@@ -54,7 +57,8 @@ namespace FS
     int Write(int fd, const void *buffer, uint32_t size);
 
     std::vector<char> Load(const std::string &path);
-    void Save(const std::string &path, const void *data, uint32_t size);
+    // false when the file could not be opened or the write came up short
+    bool Save(const std::string &path, const void *data, uint32_t size);
 
     std::vector<std::string> ListFiles(const std::string &path);
     std::vector<DirEntry> ListDir(const std::string &path, int *err);
@@ -69,6 +73,9 @@ namespace FS
     bool LoadText(std::vector<std::string> *lines, const std::string &path);
     bool SaveText(std::vector<std::string> *lines, const std::string &path);
     int Head(const std::string &path, void* buffer, uint16_t len);
+
+    // Creates and returns a uniquely named empty staging file under DATA_PATH (caller removes it).
+    std::string CreateTempFile(const std::string &prefix);
 
     std::string GetFileExt(const std::string &filename);
 }

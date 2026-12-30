@@ -42,6 +42,9 @@ struct DirEntry
     std::string name;
     char display_size[48];
     char display_date[48];
+    // Unix-style permission string (e.g. "rwxr-xr-x"), derived from stat mode.
+    // Used by the web UI file listing / properties dialog.
+    char rights[12] = {0};
     std::string path;
     uint64_t file_size;
     bool isDir;

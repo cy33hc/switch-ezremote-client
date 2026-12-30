@@ -2,6 +2,7 @@
 #include "activity.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
@@ -12,6 +13,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "config.h"
 #include "util.h"
 #include "lang.h"
 #include "windows.h"
@@ -76,6 +78,16 @@ namespace FS
     {
         struct stat dir_stat = {0};
         return (stat(path.c_str(), &dir_stat) == 0);
+    }
+
+    int IsFolder(const std::string &path)
+    {
+        struct stat dir_stat = {0};
+        if (stat(path.c_str(), &dir_stat) != 0)
+            return -1;
+        if (S_ISDIR(dir_stat.st_mode))
+            return 1;
+        return 0;
     }
 
     bool Rename(const std::string &from, const std::string &to)
@@ -272,11 +284,11 @@ namespace FS
         return true;
     }
 
-    void Save(const std::string &path, const void *data, uint32_t size)
+    bool Save(const std::string &path, const void *data, uint32_t size)
     {
         int fd = open(path.c_str(), O_RDWR | O_CREAT | O_TRUNC, 0666);
         if (fd < 0)
-            return;
+            return false;
 
         const char *data8 = static_cast<const char *>(data);
         uint32_t remaining = size;
@@ -288,7 +300,7 @@ namespace FS
                 if (errno == EINTR)
                     continue;
                 close(fd);
-                return;
+                return false;
             }
             if (written == 0)
                 break;
@@ -296,6 +308,7 @@ namespace FS
             remaining -= static_cast<uint32_t>(written);
         }
         close(fd);
+        return true;
     }
 
     std::vector<DirEntry> ListDir(const std::string &ppath, int *err)
@@ -347,6 +360,13 @@ namespace FS
                 }
                 struct stat file_stat = {0};
                 stat(entry.path.c_str(), &file_stat);
+                // Derive the 9-character permission string (rwxrwxrwx) from the
+                // stat mode, matching the web UI's expected rights format.
+                // S_IRUSR is the top permission bit, so shifting it right walks
+                // user/group/other r,w,x in order.
+                for (int ri = 0; ri < 9; ri++)
+                    entry.rights[ri] = (file_stat.st_mode & (S_IRUSR >> ri)) ? "rwx"[ri % 3] : '-';
+                entry.rights[9] = '\0';
                 struct tm tm = *localtime(&file_stat.st_mtim.tv_sec);
                 entry.modified.day = tm.tm_mday;
                 entry.modified.month = tm.tm_mon + 1;
@@ -608,5 +628,20 @@ namespace FS
         std::string ext = std::filesystem::path(filename).extension();
         std::transform(ext.begin(), ext.end(), ext.begin(), ::toupper);
         return ext;
+    }
+
+    std::string CreateTempFile(const std::string &prefix)
+    {
+        // Process-wide counter keeps concurrent staging filenames unique.
+        static std::atomic<unsigned long> counter{0};
+
+        const unsigned long seq = ++counter;
+        const std::string path = std::string(DATA_PATH) + "/" + prefix + "_" + std::to_string(seq);
+
+        const int fd = Create(path);
+        if (fd < 0)
+            return std::string();
+        Close(fd);
+        return path;
     }
 }
