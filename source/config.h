@@ -42,6 +42,10 @@
 #define CONFIG_HTTP_SERVER_COMPRESSED_FILE_PATH "compressed_files_path"
 #define CONFIG_HTTP_SERVER_WEB_PASSWORD "web_password"
 
+// Debrid API keys, stored encrypted under [Global] like the site passwords.
+#define CONFIG_ALLDEBRID_API_KEY "alldebrid_api_key"
+#define CONFIG_REALDEBRID_API_KEY "realdebrid_api_key"
+
 #define CONFIG_FAVORITE_URLS "favorite_urls"
 #define MAX_FAVORITE_URLS 30
 
@@ -96,6 +100,9 @@ extern std::set<std::string> image_file_extensions;
 extern char local_directory[255];
 extern char remote_directory[255];
 extern char temp_folder[256];
+// Debrid API keys: decrypted in memory, encrypted in config.ini.
+extern char alldebrid_api_key[64];
+extern char realdebrid_api_key[64];
 extern char app_ver[6];
 extern char last_site[32];
 extern char web_last_site[32];

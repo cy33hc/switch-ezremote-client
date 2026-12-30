@@ -21,6 +21,8 @@ export function SettingsDialog({ onClose, onSaved }: SettingsDialogProps) {
   const [saving, setSaving] = useState(false);
   const [webPassword, setWebPassword] = useState("");
   const [removeWebPassword, setRemoveWebPassword] = useState(false);
+  const [allDebridKey, setAllDebridKey] = useState("");
+  const [realDebridKey, setRealDebridKey] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -62,6 +64,9 @@ export function SettingsDialog({ onClose, onSaved }: SettingsDialogProps) {
         resumeFileSize: Math.min(2000, Math.max(0, Number(resumeSizeMb) || 0)) * MB,
         compressedFilePath: settings.compressedFilePath,
         webPassword: removeWebPassword ? "" : webPassword ? webPassword : undefined,
+        // Omitted when blank so the console keeps the stored keys.
+        alldebridApiKey: allDebridKey || undefined,
+        realdebridApiKey: realDebridKey || undefined,
       });
       onSaved();
       onClose();
@@ -138,6 +143,26 @@ export function SettingsDialog({ onClose, onSaved }: SettingsDialogProps) {
             <p className="text-[11px] text-mist-500">
               Max retries and parallel download threads are configured per server in the servers dialog.
             </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label={`${t("AllDebrid API key")}${settings.hasAllDebridKey ? ` ${t("(stored)")}` : ""}`}>
+                <input
+                  type="password"
+                  value={allDebridKey}
+                  onChange={(event) => setAllDebridKey(event.target.value)}
+                  placeholder={settings.hasAllDebridKey ? "unchanged" : "empty"}
+                  className="input"
+                />
+              </Field>
+              <Field label={`${t("RealDebrid API key")}${settings.hasRealDebridKey ? ` ${t("(stored)")}` : ""}`}>
+                <input
+                  type="password"
+                  value={realDebridKey}
+                  onChange={(event) => setRealDebridKey(event.target.value)}
+                  placeholder={settings.hasRealDebridKey ? "unchanged" : "empty"}
+                  className="input"
+                />
+              </Field>
+            </div>
           </Section>
 
           <Section title="Web server">

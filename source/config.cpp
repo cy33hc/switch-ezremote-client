@@ -28,6 +28,8 @@ bool show_hidden_files;
 char local_directory[255];
 char remote_directory[255];
 char temp_folder[256];
+char alldebrid_api_key[64];
+char realdebrid_api_key[64];
 char app_ver[6];
 char last_site[32];
 char web_last_site[32];
@@ -102,6 +104,35 @@ namespace CONFIG
 
         show_hidden_files = ReadBool(CONFIG_GLOBAL, CONFIG_SHOW_HIDDEN_FILES, false);
         WriteBool(CONFIG_GLOBAL, CONFIG_SHOW_HIDDEN_FILES, show_hidden_files);
+
+        // Debrid API keys: stored encrypted like the site passwords; a stored
+        // value that fails to decrypt is treated as legacy plaintext and
+        // re-encrypted on the way back out.
+        std::string stored_alldebrid_key = ReadString(CONFIG_GLOBAL, CONFIG_ALLDEBRID_API_KEY, "");
+        if (!stored_alldebrid_key.empty())
+        {
+            std::string decrypted_key;
+            if (Decrypt(stored_alldebrid_key, decrypted_key) == 0)
+                decrypted_key = stored_alldebrid_key;
+            snprintf(alldebrid_api_key, sizeof(alldebrid_api_key), "%s", decrypted_key.c_str());
+            std::string encrypted_key;
+            if (Encrypt(alldebrid_api_key, encrypted_key) == 0)
+                encrypted_key = alldebrid_api_key;
+            WriteString(CONFIG_GLOBAL, CONFIG_ALLDEBRID_API_KEY, encrypted_key.c_str());
+        }
+
+        std::string stored_realdebrid_key = ReadString(CONFIG_GLOBAL, CONFIG_REALDEBRID_API_KEY, "");
+        if (!stored_realdebrid_key.empty())
+        {
+            std::string decrypted_key;
+            if (Decrypt(stored_realdebrid_key, decrypted_key) == 0)
+                decrypted_key = stored_realdebrid_key;
+            snprintf(realdebrid_api_key, sizeof(realdebrid_api_key), "%s", decrypted_key.c_str());
+            std::string encrypted_key;
+            if (Encrypt(realdebrid_api_key, encrypted_key) == 0)
+                encrypted_key = realdebrid_api_key;
+            WriteString(CONFIG_GLOBAL, CONFIG_REALDEBRID_API_KEY, encrypted_key.c_str());
+        }
 
         sprintf(language, "%s", ReadString(CONFIG_GLOBAL, CONFIG_LANGUAGE, ""));
         WriteString(CONFIG_GLOBAL, CONFIG_LANGUAGE, language);
@@ -255,6 +286,23 @@ namespace CONFIG
         WriteInt(last_site, CONFIG_RESUME_FILE_SIZE, remote_settings->resume_file_size);
         WriteInt(last_site, CONFIG_TRANSFER_RETRIES, remote_settings->transfer_retries);
         WriteInt(last_site, CONFIG_PARALLEL_DOWNLOAD_THREADS, remote_settings->parallel_download_threads);
+
+        // Debrid API keys persist encrypted; an empty key clears the value.
+        std::string encrypted_api_key;
+        if (strlen(alldebrid_api_key) > 0)
+        {
+            if (Encrypt(alldebrid_api_key, encrypted_api_key) == 0)
+                encrypted_api_key = alldebrid_api_key;
+        }
+        WriteString(CONFIG_GLOBAL, CONFIG_ALLDEBRID_API_KEY, encrypted_api_key.c_str());
+
+        encrypted_api_key.clear();
+        if (strlen(realdebrid_api_key) > 0)
+        {
+            if (Encrypt(realdebrid_api_key, encrypted_api_key) == 0)
+                encrypted_api_key = realdebrid_api_key;
+        }
+        WriteString(CONFIG_GLOBAL, CONFIG_REALDEBRID_API_KEY, encrypted_api_key.c_str());
 
         WriteIniFile(CONFIG_INI_FILE);
         CloseIniFile();

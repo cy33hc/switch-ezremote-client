@@ -167,6 +167,9 @@ char lang_strings[LANG_STRINGS_NUM][LANG_STR_SIZE] = {
 	"Clear completed",                                                                      // STR_CLEAR_COMPLETED
 	"Show activities dialog on new activity",                                               // STR_SHOW_ACTIVITIES_DIALOG
 	"Cancelling…",                                                                          // STR_CANCELLING
+	"AllDebrid",                                                                           // STR_ALLDEBRID
+	"Real-Debrid",                                                                         // STR_REALDEBRID
+	"API Key",                                                                             // STR_API_KEY
 };
 
 bool needs_extended_font = false;

@@ -9,7 +9,6 @@ export type IconName =
   | "refresh"
   | "upload"
   | "download"
-  | "install"
   | "trash"
   | "rename"
   | "chevronRight"
@@ -48,7 +47,6 @@ const PATHS: Record<IconName, string[]> = {
   refresh: ["M20 12a8 8 0 1 1-2.3-5.6", "M20 4v4.5h-4.5"],
   upload: ["M12 16V4", "M7.5 8.5 12 4l4.5 4.5", "M4 16v3.5h16V16"],
   download: ["M12 4v12", "M7.5 11.5 12 16l4.5-4.5", "M4 16v3.5h16V16"],
-  install: ["M12 3.5v9", "M8.5 9 12 12.5 15.5 9", "M4.5 15v5h15v-5", "M4.5 17.5h15"],
   trash: ["M4 7h16", "M9.5 7V4.5h5V7", "M6.5 7l1 13h9l1-13", "M10 11v5.5M14 11v5.5"],
   rename: ["M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17z", "M4 20v-3.5"],
   chevronRight: ["M9.5 6 15.5 12l-6 6"],

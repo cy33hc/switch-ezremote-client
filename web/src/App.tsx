@@ -10,7 +10,6 @@ import { Icon } from "./components/Icon";
 import type { IconName } from "./components/Icon";
 import { ImageViewer } from "./components/ImageViewer";
 import { Modal } from "./components/Modal";
-import { PackageInfoDialog } from "./components/PackageInfoDialog";
 import { PropertiesDialog } from "./components/PropertiesDialog";
 import { ServersDialog } from "./components/ServersDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
@@ -18,7 +17,7 @@ import { cachedLanguage, getLanguage, loadLanguage, observeTranslations, t, tp }
 import { Toasts } from "./components/Toasts";
 import type { Toast, ToastTone } from "./components/Toasts";
 import { controllerModeEnabled } from "./lib/controller";
-import { breadcrumbs, formatSize, isArchive, isPackage, joinPath } from "./lib/format";
+import { breadcrumbs, formatSize, isArchive, joinPath } from "./lib/format";
 
 const DEFAULT_PATH = "/";
 const LAST_PATH_KEY = "ezrc:lastPath";
@@ -115,7 +114,6 @@ export default function App() {
 
   const [activityOpen, setActivityOpen] = useState(false);
   const [exitDialog, setExitDialog] = useState(false);
-  const [remotePkgView, setRemotePkgView] = useState<DirEntry | null>(null);
   const [auth, setAuth] = useState<api.AuthStatus | null>(null);
   // Touch devices use long-press for the context menu; a draggable row
   // swallows that gesture, so only enable dragging for precise pointers.
@@ -173,7 +171,6 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editor, setEditor] = useState<{ path: string; name: string; remote: boolean } | null>(null);
   const [properties, setProperties] = useState<DirEntry | null>(null);
-  const [pkgView, setPkgView] = useState<{ path: string; name: string } | null>(null);
   const [viewer, setViewer] = useState<{ src: string; name: string } | null>(null);
   const [serverInfo, setServerInfo] = useState<api.ServerList | null>(null);
 
@@ -496,20 +493,6 @@ export default function App() {
     api.triggerDownload(api.downloadMultipleUrl(localSelected.map((entry) => joinPath(path, entry.name)), "ezremote-client.zip"));
   };
 
-  const installSelection = () => {
-    const packages = localSelected
-      .filter((entry) => entry.type === "dir" || isPackage(entry.name) || isArchive(entry.name))
-      .map((entry) => joinPath(path, entry.name));
-    if (packages.length === 0) {
-      notify("Select a package, archive, or folder containing packages to install", "error");
-      return;
-    }
-    void run(`Installing ${packages.length} package${packages.length > 1 ? "s" : ""}…`, async () => {
-      await api.install(packages);
-      notify("Install finished", "success");
-    });
-  };
-
   const extractSelection = () => {
     if (localSelected.length !== 1 || !isArchive(localSelected[0].name)) {
       notify("Select one .zip, .rar or .7z archive to extract", "error");
@@ -639,14 +622,6 @@ export default function App() {
       return;
     }
     setEditor({ path: joinPath(path, entry.name), name: entry.name, remote: false });
-  };
-
-  const openPackageInfo = () => {
-    if (localSelected.length !== 1 || !isPackage(localSelected[0].name)) {
-      notify("Select a .pkg file", "error");
-      return;
-    }
-    setPkgView({ path: joinPath(path, localSelected[0].name), name: localSelected[0].name });
   };
 
   const copySelection = () => {
@@ -1114,7 +1089,6 @@ export default function App() {
     if (entry) {
       if (entry.type === "dir") {
         items.push({ label: "Open", icon: "folder", onSelect: () => setPath(joinPath(path, entry.name)) });
-        items.push({ label: "Install package", icon: "install", onSelect: installSelection });
         items.push({ label: "Upload to PS4", icon: "upload", onSelect: () => uploadRef.current?.click() });
         items.push({ label: "Download from URL", icon: "link", onSelect: () => setUrlOpen(true) });
       } else {
@@ -1124,10 +1098,6 @@ export default function App() {
         items.push({ separator: true });
         if (IMAGE_FILE.test(entry.name))
           items.push({ label: "Preview image", icon: "image", onSelect: () => setViewer({ src: api.downloadFileUrl(joinPath(path, entry.name)), name: entry.name }) });
-        if (isPackage(entry.name) || isArchive(entry.name)) {
-          items.push({ label: "Install Package", icon: "install", onSelect: installSelection });
-          items.push({ label: "Package info", icon: "package", onSelect: openPackageInfo });
-        }
         if (isArchive(entry.name)) items.push({ label: "Extract", icon: "archive", onSelect: extractSelection });
         if (TEXT_FILE.test(entry.name)) items.push({ label: "Edit", icon: "text", onSelect: editSelection });
       }
@@ -1177,32 +1147,6 @@ export default function App() {
   // Unknown capabilities (older backend) fall back to "all allowed".
   const canRemote = (flag: number) => ((activeProfile?.supportedActions ?? 0x1fff) & flag) !== 0;
 
-  const openRemotePkgInfo = (entry: DirEntry) => {
-    setRemotePkgView(entry);
-  };
-
-  const installRemotePackages = (entries: DirEntry[]) => {
-    if (!serverInfo) return;
-    const packageCount = entries.length;
-    void runRemote(`Installing ${packageCount} package${packageCount > 1 ? "s" : ""}…`, async () => {
-      let failed = 0;
-      for (const entry of entries) {
-        try {
-          await api.installRemotePackage(serverInfo.active, joinPath(remotePath, entry.name), Number(entry.size) || 0);
-        } catch (error) {
-          failed += 1;
-          notify(error instanceof Error ? `${entry.name}: ${error.message}` : `${entry.name} failed`, "error");
-        }
-      }
-      if (failed === 0) {
-        setRemotePkgView(null);
-        notify(tp(packageCount > 1 ? "{n} packages installing" : "{n} package installing", { n: packageCount }), "success");
-      }
-      else if (failed < packageCount)
-        notify(tp("{done} of {total} packages installing", { done: packageCount - failed, total: packageCount }), "info");
-    });
-  };
-
   const remoteExtract = (entry: DirEntry) => {
     if (!serverInfo) return;
     setPromptState({
@@ -1226,27 +1170,9 @@ export default function App() {
     if (entry) {
       if (entry.type === "dir") {
         items.push({ label: "Open", icon: "folder", onSelect: () => void loadRemote(joinPath(remotePath, entry.name)) });
-        items.push({
-          label: "Install package",
-          icon: "install",
-          onSelect: () => installRemotePackages([entry]),
-          disabled: !canRemote(RA.INSTALL),
-        });
       } else {
         if (TEXT_FILE.test(entry.name))
           items.push({ label: "Edit", icon: "text", onSelect: remoteEditFile, disabled: !canRemote(RA.EDIT) });
-        const targets =
-          remoteSelected.length > 1 && remoteSelected.some((item) => item.name === entry.name) ? remoteSelected : [entry];
-        const packages = targets.filter((item) => item.type !== "dir" && (item.name.toLowerCase().endsWith(".pkg") || isArchive(item.name)));
-        if (packages.length > 0)
-          items.push({
-            label: packages.length > 1 ? `Install ${packages.length} packages` : "Install package",
-            icon: "package",
-            onSelect: () => installRemotePackages(packages),
-            disabled: !canRemote(RA.INSTALL),
-          });
-        if (entry.name.toLowerCase().endsWith(".pkg"))
-          items.push({ label: "Package info", icon: "info", onSelect: () => openRemotePkgInfo(entry), disabled: !serverInfo });
         if (isArchive(entry.name))
           items.push({
             label: "Extract to local folder",
@@ -1599,19 +1525,6 @@ export default function App() {
           }}
         />
       ) : null}
-      {remotePkgView && serverInfo ? (
-        <PackageInfoDialog
-          item={joinPath(remotePath, remotePkgView.name)}
-          name={remotePkgView.name}
-          remote={{ site: serverInfo.active }}
-          onInstall={() => {
-            const target = remotePkgView;
-            setRemotePkgView(null);
-            installRemotePackages([target]);
-          }}
-          onClose={() => setRemotePkgView(null)}
-        />
-      ) : null}
       {conflict ? (
         <ConflictDialog
           name={conflict.conflicts[conflict.index]}
@@ -1647,21 +1560,6 @@ export default function App() {
             localAnswer.current?.("always");
             localAnswer.current = null;
             setLocalAsk(null);
-          }}
-        />
-      ) : null}
-      {pkgView ? (
-        <PackageInfoDialog
-          item={pkgView.path}
-          name={pkgView.name}
-          onClose={() => setPkgView(null)}
-          onInstall={() => {
-            const target = pkgView.path;
-            setPkgView(null);
-            void run("Installing package…", async () => {
-              await api.install([target]);
-              notify("Install finished", "success");
-            });
           }}
         />
       ) : null}

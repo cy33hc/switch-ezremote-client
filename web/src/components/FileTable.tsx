@@ -3,7 +3,7 @@ import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent }
 
 import type { DirEntry } from "../api/client";
 import { controllerModeEnabled } from "../lib/controller";
-import { formatDate, formatSize, isArchive, isPackage } from "../lib/format";
+import { formatDate, formatSize, isArchive } from "../lib/format";
 import { t } from "../i18n";
 import { Icon } from "./Icon";
 import type { IconName } from "./Icon";
@@ -59,7 +59,6 @@ function isTouchContextRequest(event: ReactMouseEvent): boolean {
 
 function entryIcon(entry: DirEntry): IconName {
   if (entry.type === "dir") return "folder";
-  if (isPackage(entry.name)) return "package";
   if (isArchive(entry.name)) return "archive";
   return "file";
 }

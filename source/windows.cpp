@@ -1832,6 +1832,12 @@ namespace Windows
                     ImGui::EndCombo();
                 }
 
+                ImGui::SetCursorPosX(posX + 5);
+                ImGui::Text("%s", lang_strings[STR_SHOW_ACTIVITIES_DIALOG]);
+                ImGui::SameLine();
+                ImGui::SetCursorPosX(posX + 460);
+                ImGui::Checkbox("##show_activity_dialog", &show_activity_dialog);
+
                 ImGui::TextColored(colors[ImGuiCol_ButtonHovered], "%s", lang_strings[STR_SERVER]);
                 ImGui::Separator();
                 ImGui::SetCursorPosX(posX + 5);
@@ -1890,13 +1896,48 @@ namespace Windows
 
                 ImGui::Separator();
 
+                ImGui::TextColored(colors[ImGuiCol_ButtonHovered], "%s", lang_strings[STR_ALLDEBRID]);
+                ImGui::Separator();
                 ImGui::SetCursorPosX(posX + 5);
-                ImGui::Text("%s", lang_strings[STR_SHOW_ACTIVITIES_DIALOG]);
+                ImGui::Text("%s", lang_strings[STR_API_KEY]);
                 ImGui::SameLine();
                 ImGui::SetCursorPosX(posX + 460);
-                ImGui::Checkbox("##show_activity_dialog", &show_activity_dialog);
+                // Masked like the connection window's password field; the
+                // swkbd edits the decrypted global in place.
+                if (strlen(alldebrid_api_key) > 0)
+                    sprintf(id, "********##alldebrid_api_key");
+                else
+                    sprintf(id, "##alldebrid_api_key");
+                if (ImGui::Button(id, ImVec2(200, 0)))
+                {
+                    ResetImeCallbacks();
+                    ime_single_field = alldebrid_api_key;
+                    ime_field_size = 63;
+                    ime_callback = SingleValueImeCallback;
+                    Dialog::initImeDialog(lang_strings[STR_API_KEY], alldebrid_api_key, 63, SwkbdType_All, 0, 0);
+                    gui_mode = GUI_MODE_IME;
+                }
 
+                ImGui::TextColored(colors[ImGuiCol_ButtonHovered], "%s", lang_strings[STR_REALDEBRID]);
                 ImGui::Separator();
+                ImGui::SetCursorPosX(posX + 5);
+                ImGui::Text("%s", lang_strings[STR_API_KEY]);
+                ImGui::SameLine();
+                ImGui::SetCursorPosX(posX + 460);
+                if (strlen(realdebrid_api_key) > 0)
+                    sprintf(id, "********##realdebrid_api_key");
+                else
+                    sprintf(id, "##realdebrid_api_key");
+                if (ImGui::Button(id, ImVec2(200, 0)))
+                {
+                    ResetImeCallbacks();
+                    ime_single_field = realdebrid_api_key;
+                    ime_field_size = 63;
+                    ime_callback = SingleValueImeCallback;
+                    Dialog::initImeDialog(lang_strings[STR_API_KEY], realdebrid_api_key, 63, SwkbdType_All, 0, 0);
+                    gui_mode = GUI_MODE_IME;
+                }
+
                 sprintf(id, "%s##settings", lang_strings[STR_CLOSE]);
                 if (ImGui::Button(id, ImVec2(680, 0)))
                 {

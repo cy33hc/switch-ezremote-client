@@ -50,10 +50,6 @@ export function breadcrumbs(path: string): Crumb[] {
   return crumbs;
 }
 
-export function isPackage(name: string): boolean {
-  return /\.pkg$/i.test(name);
-}
-
 export function isArchive(name: string): boolean {
   return /\.(zip|rar|7z)$/i.test(name);
 }

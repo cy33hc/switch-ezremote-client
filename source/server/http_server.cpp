@@ -1055,7 +1055,7 @@ namespace
                                    json_object_new_int64((int64_t)(((list[i].finished > 0 ? list[i].finished : now) -
                                                                     list[i].started) / 1000000)));
             json_object_object_add(item, "origin", json_object_new_int(list[i].origin));
-            // False while a phase cannot be interrupted (install hand-off).
+            // False while a phase cannot be interrupted.
             json_object_object_add(item, "cancellable", json_object_new_boolean(list[i].cancellable));
             // True once the user asked to stop but the worker has not noticed.
             json_object_object_add(item, "cancelRequested", json_object_new_boolean(list[i].cancel));
@@ -1144,14 +1144,14 @@ namespace
         json_object_object_add(result, "headlessMode", json_object_new_boolean(0));
         json_object_object_add(result, "httpServerPort", json_object_new_int(http_server_port));
         json_object_object_add(result, "compressedFilePath", json_object_new_string(compressed_file_path));
-        json_object_object_add(result, "hasAllDebridKey", json_object_new_boolean(0));
+        json_object_object_add(result, "hasAllDebridKey", json_object_new_boolean(strlen(alldebrid_api_key) > 0));
         LoadWebPassword();
         pthread_mutex_lock(&g_auth_mutex);
         bool has_web_password = !g_web_password.empty();
         pthread_mutex_unlock(&g_auth_mutex);
         json_object_object_add(result, "hasWebPassword", json_object_new_boolean(has_web_password ? 1 : 0));
         json_object_object_add(result, "webSessionTimeout", json_object_new_int(0));
-        json_object_object_add(result, "hasRealDebridKey", json_object_new_boolean(0));
+        json_object_object_add(result, "hasRealDebridKey", json_object_new_boolean(strlen(realdebrid_api_key) > 0));
 
         const char *str = json_object_to_json_string(result);
         enum MHD_Result ret = SendJson(connection, MHD_HTTP_OK, str);
@@ -1173,6 +1173,20 @@ namespace
         text = JsonStr(body, "compressedFilePath");
         if (text != nullptr && text[0] == '/')
             snprintf(compressed_file_path, sizeof(compressed_file_path), "%s", text);
+
+        // Debrid API keys: an absent field keeps the stored secret, an empty
+        // string clears it. SaveGlobalConfig() below persists them encrypted.
+        if (JsonGet(body, "alldebridApiKey") != nullptr)
+        {
+            const char *api_key = JsonStr(body, "alldebridApiKey");
+            snprintf(alldebrid_api_key, sizeof(alldebrid_api_key), "%s", api_key == nullptr ? "" : api_key);
+        }
+
+        if (JsonGet(body, "realdebridApiKey") != nullptr)
+        {
+            const char *api_key = JsonStr(body, "realdebridApiKey");
+            snprintf(realdebrid_api_key, sizeof(realdebrid_api_key), "%s", api_key == nullptr ? "" : api_key);
+        }
 
         if (JsonGet(body, "showHiddenFiles") != nullptr)
             show_hidden_files = JsonBool(body, "showHiddenFiles");
@@ -1751,27 +1765,6 @@ namespace
         char body[64];
         snprintf(body, sizeof(body), "{ \"size\": %lld }", (long long)size);
         return SendJson(connection, MHD_HTTP_OK, body);
-    }
-
-    // ---------- /__local__/ package operations ----------
-    // The Switch client has no package installer; the endpoints answer with a
-    // clear error so the web UI shows a message instead of a 404.
-
-    enum MHD_Result HandleInstall(struct MHD_Connection *connection, json_object *body)
-    {
-        (void)body;
-        return Failed(connection, MHD_HTTP_OK, "Package operations are not supported on the Switch");
-    }
-
-    enum MHD_Result HandlePkgInfo(struct MHD_Connection *connection, json_object *body)
-    {
-        (void)body;
-        return Failed(connection, MHD_HTTP_OK, "Package operations are not supported on the Switch");
-    }
-
-    enum MHD_Result HandlePkgIcon(struct MHD_Connection *connection)
-    {
-        return Failed(connection, MHD_HTTP_OK, "Package operations are not supported on the Switch");
     }
 
     // POST /__local__/compress — zips items into the destination (fallback compressed/temp folder).
@@ -2812,27 +2805,7 @@ namespace
         return Success(connection);
     }
 
-    // POST /__remote__/pkg_info — stub; the Switch client has no package installer.
-    enum MHD_Result HandleRemotePkgInfo(struct MHD_Connection *connection, json_object *body)
-    {
-        (void)body;
-        return Failed(connection, MHD_HTTP_OK, "Package operations are not supported on the Switch");
-    }
-
-    // GET /__remote__/pkg_icon — stub; the Switch client has no package installer.
-    enum MHD_Result HandleRemotePkgIcon(struct MHD_Connection *connection)
-    {
-        return Failed(connection, MHD_HTTP_OK, "Package operations are not supported on the Switch");
-    }
-
     // ---------- /__remote__/ R3: async copy ----------
-
-    // POST /__remote__/install_pkg — stub; the Switch client has no package installer.
-    enum MHD_Result HandleRemoteInstallPkg(struct MHD_Connection *connection, json_object *body)
-    {
-        (void)body;
-        return Failed(connection, MHD_HTTP_OK, "Package operations are not supported on the Switch");
-    }
 
     // Copy job for the async local->remote copy; the worker owns its pooled client.
     struct CopyItem
@@ -3467,14 +3440,6 @@ namespace
         return Success(connection);
     }
 
-    enum MHD_Result HandleRemoteGet(struct MHD_Connection *connection, const char *url)
-    {
-        if (strcmp(url, "/__remote__/pkg_icon") == 0)
-            return HandleRemotePkgIcon(connection);
-        // /__remote__/download was removed (2026-12-25); unknown paths stay 404.
-        return SendText(connection, MHD_HTTP_NOT_FOUND, "Not Found", "text/plain");
-    }
-
     enum MHD_Result HandleRemotePost(struct MHD_Connection *connection, const char *url, json_object *body)
     {
         if (strcmp(url, "/__remote__/list") == 0)
@@ -3499,10 +3464,6 @@ namespace
             return HandleRemoteMove(connection, body);
         if (strcmp(url, "/__remote__/extract") == 0)
             return HandleRemoteExtract(connection, body);
-        if (strcmp(url, "/__remote__/pkg_info") == 0)
-            return HandleRemotePkgInfo(connection, body);
-        if (strcmp(url, "/__remote__/install_pkg") == 0)
-            return HandleRemoteInstallPkg(connection, body);
         if (strcmp(url, "/__remote__/copy_from_local") == 0)
             return HandleRemoteCopyFromLocal(connection, body);
         return SendText(connection, MHD_HTTP_NOT_FOUND, "Not Found", "text/plain");
@@ -3559,8 +3520,6 @@ namespace
                 return HandleDownloadMultiple(connection);
             if (strcmp(url, "/__local__/uploadResumeSize") == 0)
                 return HandleUploadResumeSize(connection);
-            if (strcmp(url, "/__local__/pkg_icon") == 0)
-                return HandlePkgIcon(connection);
             if (strcmp(url, "/__local__/activities") == 0)
                 // Bare array (PS4 shape); the UI reads it directly.
                 return HandleActivities(connection);
@@ -3570,13 +3529,10 @@ namespace
         }
 
         // ---- /__remote__/ API (GET side) ----
-        // Unknown paths inside the prefix stay 404 (download was removed).
+        // No remote GET routes remain (download and pkg_icon were removed);
+        // unknown paths inside the prefix stay 404.
         if (strncmp(url, "/__remote__/", 11) == 0)
-        {
-            if (!WebRequestAuthorized(connection))
-                return Unauthorized(connection);
-            return HandleRemoteGet(connection, url);
-        }
+            return SendText(connection, MHD_HTTP_NOT_FOUND, "Not Found", "text/plain");
 
         // ---- static web UI ----
         // "/" serves index.html; other paths map to files under WEB_ASSETS_DIR.
@@ -3648,11 +3604,7 @@ namespace
             ret = HandleSaveFavorite(connection, body);
         else if (strcmp(url, "/__local__/favorites/remove") == 0)
             ret = HandleRemoveFavorite(connection, body);
-        // ---- package & archive operations ----
-        else if (strcmp(url, "/__local__/install") == 0)
-            ret = HandleInstall(connection, body);
-        else if (strcmp(url, "/__local__/pkg_info") == 0)
-            ret = HandlePkgInfo(connection, body);
+        // ---- archive operations ----
         else if (strcmp(url, "/__local__/compress") == 0)
             ret = HandleCompress(connection, body);
         else if (strcmp(url, "/__local__/extract") == 0)

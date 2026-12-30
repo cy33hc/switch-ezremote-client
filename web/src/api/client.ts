@@ -112,10 +112,6 @@ export async function move(items: string[], newPath: string, options: CopyOption
   return Array.isArray(data.conflicts) ? data.conflicts : [];
 }
 
-export async function install(items: string[]): Promise<void> {
-  await request("/__local__/install", { items });
-}
-
 export async function extract(item: string, destination: string, folderName: string): Promise<void> {
   await request("/__local__/extract", { item, destination, folderName });
 }
@@ -258,12 +254,17 @@ export interface Settings {
   resumeFileSize: number;
   compressedFilePath: string;
   hasWebPassword: boolean;
+  hasAllDebridKey: boolean;
+  hasRealDebridKey: boolean;
 }
 
-/** Fields the console applies on save; `languages` and `hasWebPassword` are read-only. */
-export type SettingsPatch = Partial<Omit<Settings, "languages" | "hasWebPassword">> & {
+/** Fields the console applies on save; `languages` and the `has*` flags are read-only. */
+export type SettingsPatch = Partial<Omit<Settings, "languages" | "hasWebPassword" | "hasAllDebridKey" | "hasRealDebridKey">> & {
   /** Empty string removes the password; omit to keep the stored one. */
   webPassword?: string;
+  /** Omit to keep the stored key; an empty string clears it. */
+  alldebridApiKey?: string;
+  realdebridApiKey?: string;
 };
 
 export interface AuthStatus {
@@ -301,16 +302,6 @@ export async function getSettings(): Promise<Settings> {
 
 export async function saveSettings(patch: SettingsPatch): Promise<void> {
   await request("/__local__/settings", patch);
-}
-
-export interface PackageInfo {
-  params: Record<string, string>;
-  hasIcon: boolean;
-}
-
-/** Extracts SFO/param.json metadata from a local package. */
-export async function pkgInfo(item: string): Promise<PackageInfo> {
-  return request<PackageInfo>("/__local__/pkg_info", { item });
 }
 
 export interface TransferState {
@@ -357,19 +348,6 @@ export async function copyFromRemote(site: string, items: CopyItem[], dest: stri
   return startCopy("/__local__/copy_from_remote", site, items, dest, overwrite, skip);
 }
 
-export interface RemotePkgInfo {
-  params: Record<string, string>;
-  hasIcon: boolean;
-}
-
-export async function remotePkgInfo(site: string, path: string): Promise<RemotePkgInfo> {
-  return request<RemotePkgInfo>("/__remote__/pkg_info", { site, path });
-}
-
-export async function installRemotePackage(site: string, path: string, size: number): Promise<void> {
-  await request("/__remote__/install_pkg", { site, path, size });
-}
-
 export interface Activity {
   id: number;
   /** ACTIVITY_* from activity.h: 0 copy, 1 move, 2 delete, 3 compress, 4 extract, 5 upload, 6 download, 7 install. */
@@ -379,7 +357,7 @@ export interface Activity {
   /** ACTIVITY_* state: 0 running, 1 done, 2 failed, 3 cancelled, 4 partial. */
   state: number;
   stateName: string;
-  /** False while a phase cannot be interrupted (install hand-off). */
+  /** False while a phase cannot be interrupted. */
   cancellable: boolean;
   /** True once the user asked to stop; the worker has not noticed yet. */
   cancelRequested: boolean;
