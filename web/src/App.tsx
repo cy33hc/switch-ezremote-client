@@ -1089,11 +1089,11 @@ export default function App() {
     if (entry) {
       if (entry.type === "dir") {
         items.push({ label: "Open", icon: "folder", onSelect: () => setPath(joinPath(path, entry.name)) });
-        items.push({ label: "Upload to PS4", icon: "upload", onSelect: () => uploadRef.current?.click() });
+        items.push({ label: "Upload to Switch", icon: "upload", onSelect: () => uploadRef.current?.click() });
         items.push({ label: "Download from URL", icon: "link", onSelect: () => setUrlOpen(true) });
       } else {
-        items.push({ label: "Download from PS4", icon: "download", onSelect: downloadSelection });
-        items.push({ label: "Upload to PS4", icon: "upload", onSelect: () => uploadRef.current?.click() });
+        items.push({ label: "Download from Switch", icon: "download", onSelect: downloadSelection });
+        items.push({ label: "Upload to Switch", icon: "upload", onSelect: () => uploadRef.current?.click() });
         items.push({ label: "Download from URL", icon: "link", onSelect: () => setUrlOpen(true) });
         items.push({ separator: true });
         if (IMAGE_FILE.test(entry.name))
@@ -1120,7 +1120,7 @@ export default function App() {
 
     items.push({ label: "New folder", icon: "folderPlus", onSelect: newFolder });
     items.push({ label: "New file", icon: "file", onSelect: newLocalFile });
-    items.push({ label: "Upload to PS4", icon: "upload", onSelect: () => uploadRef.current?.click() });
+    items.push({ label: "Upload to Switch", icon: "upload", onSelect: () => uploadRef.current?.click() });
     items.push({ label: "Paste", icon: "paste", onSelect: pasteClipboard, disabled: !clipboard });
     items.push({ label: "Refresh", icon: "refresh", onSelect: refresh });
     items.push({ label: "Select all", icon: "selectAll", onSelect: toggleAllLocal });
@@ -1431,6 +1431,7 @@ export default function App() {
                 use_alldebrid: values.alldebrid,
                 use_realdebrid: values.realdebrid,
                 retries: values.retries,
+                num_of_threads: values.numOfThreads,
               });
               notify("Download queued", "success");
             });
@@ -2331,6 +2332,8 @@ interface UrlValues {
   realdebrid: boolean;
   /** Extra attempts after the first; undefined uses the server's default. */
   retries?: number;
+  /** Number of parallel worker threads; undefined uses a single stream. */
+  numOfThreads?: number;
 }
 
 // Numeric form field value: undefined when empty or not a finite number.
@@ -2412,6 +2415,7 @@ function UrlDialog({
   // Download-only transfer settings; empty max retries means "use the
   // server's default".
   const [maxRetries, setMaxRetries] = useState("");
+  const [numThreads, setNumThreads] = useState("2");
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -2453,12 +2457,15 @@ function UrlDialog({
       }
       const target = joinPath(folder, name);
 
+      const threads = optionalNumber(numThreads);
+
       await onSubmit({
         url: url.trim(),
         dest: target,
         alldebrid: debrid === "alldebrid",
         realdebrid: debrid === "realdebrid",
         retries: optionalNumber(maxRetries),
+        numOfThreads: threads === undefined ? undefined : Math.min(6, Math.max(1, threads)),
       });
       onClose();
     } catch (cause) {
@@ -2511,17 +2518,32 @@ function UrlDialog({
             />
           </div>
         </div>
-        <div>
-          <label className="block text-xs font-medium text-mist-500">Max retries</label>
-          <input
-            type="number"
-            min={0}
-            max={20}
-            value={maxRetries}
-            onChange={(event) => setMaxRetries(event.target.value)}
-            placeholder="Server default"
-            className="input mt-1.5"
-          />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="block text-xs font-medium text-mist-500">Max retries</label>
+            <input
+              type="number"
+              min={0}
+              max={20}
+              value={maxRetries}
+              onChange={(event) => setMaxRetries(event.target.value)}
+              placeholder="Server default"
+              className="input mt-1.5"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-mist-500">Threads</label>
+            <input
+              type="number"
+              min={1}
+              max={6}
+              value={numThreads}
+              onChange={(event) => setNumThreads(event.target.value)}
+              placeholder="Server default"
+              className="input mt-1.5"
+            />
+            <p className="mt-1 text-[11px] text-mist-500">Reduce the threads if downloads fail</p>
+          </div>
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-2 pt-1">
           {/* One host at a time; clicking the active one clears it. */}

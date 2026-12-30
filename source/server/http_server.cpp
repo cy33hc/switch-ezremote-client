@@ -1269,12 +1269,11 @@ namespace
         // indexes this array by the profile's numeric type.
         json_object *types = json_object_new_array();
         json_object_array_add(types, json_object_new_string("FTP"));
-        json_object_array_add(types, json_object_new_string("SFTP"));
         json_object_array_add(types, json_object_new_string("SMB"));
         json_object_array_add(types, json_object_new_string("WebDAV"));
-        json_object_array_add(types, json_object_new_string("HTTP server"));
-        json_object_array_add(types, json_object_new_string("Google Drive"));
         json_object_array_add(types, json_object_new_string("NFS"));
+        json_object_array_add(types, json_object_new_string("HTTP server"));
+        json_object_array_add(types, json_object_new_string("Unknown"));
 
         json_object *http_types = json_object_new_array();
         for (size_t i = 0; i < http_servers.size(); i++)
@@ -3296,6 +3295,7 @@ namespace
         uint64_t total_size = 0;
         bool resumable = false;
         int retries = DEFAULT_TRANSFER_RETRIES;
+        int num_threads = 1;
     };
 
     void *UrlDownloadThread(void *argp)
@@ -3308,12 +3308,21 @@ namespace
         bool ok = false;
         if (job->resumable && job->total_size > 0)
         {
-            // Carries its own retries; no outer loop.
-            BaseClient client;
-            client.SetReferer(job->referer);
-            if (client.Connect(job->host, "", ""))
-                ok = Actions::DownloadFileResumable(&client, job->path.c_str(), job->dest.c_str(),
-                                                    job->total_size, job->retries) == 1;
+            if (job->num_threads > 1)
+            {
+                ok = Actions::DownloadFileParallelUrl(job->host.c_str(), job->referer.c_str(), job->path.c_str(),
+                                                      job->dest.c_str(), job->total_size, job->num_threads,
+                                                      job->retries, nullptr, nullptr) == 1;
+            }
+            else
+            {
+                // Carries its own retries; no outer loop.
+                BaseClient client;
+                client.SetReferer(job->referer);
+                if (client.Connect(job->host, "", ""))
+                    ok = Actions::DownloadFileResumable(&client, job->path.c_str(), job->dest.c_str(),
+                                                        job->total_size, job->retries) == 1;
+            }
         }
         else
         {
@@ -3402,6 +3411,13 @@ namespace
         {
             const int retries = json_object_get_int(retries_obj);
             job->retries = retries < 0 ? 0 : (retries > 20 ? 20 : retries);
+        }
+
+        json_object *threads_obj = JsonGet(body, "num_of_threads");
+        if (threads_obj != nullptr)
+        {
+            const int threads = json_object_get_int(threads_obj);
+            job->num_threads = threads < 1 ? 1 : (threads > MAX_PARALLEL_DOWNLOAD_THREADS ? MAX_PARALLEL_DOWNLOAD_THREADS : threads);
         }
 
         pthread_t tid;

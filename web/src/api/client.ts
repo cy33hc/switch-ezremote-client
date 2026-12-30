@@ -14,6 +14,8 @@ export interface DownloadUrlOptions {
   use_realdebrid: boolean;
   /** Extra attempts after the first; omit to use the server's default. */
   retries?: number;
+  /** Number of parallel worker threads; omit for a single-stream download. */
+  num_of_threads?: number;
 }
 
 export class ApiError extends Error {
