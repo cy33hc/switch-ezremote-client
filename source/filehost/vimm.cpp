@@ -8,8 +8,6 @@
 #include "util.h"
 #include "vimm.h"
 
-// The DOM walk helpers live in the Util namespace on this platform
-// (free functions in common.h on PS5).
 using Util::NextChildElement;
 using Util::NextElement;
 

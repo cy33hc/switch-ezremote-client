@@ -26,6 +26,7 @@ extern "C" {
 #include "activity.h"
 #include "clients/baseclient.h"
 #include "config.h"
+#include "filehost/filehost.h"
 #include "fs.h"
 // The /stop handler flips the GUI loop's global done flag to shut the app
 // down from the browser (as on PS3).
@@ -3363,11 +3364,16 @@ namespace
         return true;
     }
 
-    // Worker for a plain-URL download; detached so a large file doesn't block the HTTP thread.
+    // Worker for a resolved URL download; detached so a large file doesn't
+    // block the HTTP thread.
     struct UrlDownloadJob
     {
-        std::string url;
+        std::string host;
+        std::string path;
+        std::string referer;
         std::string dest;
+        uint64_t total_size = 0;
+        bool resumable = false;
         int retries = DEFAULT_TRANSFER_RETRIES;
     };
 
@@ -3378,49 +3384,97 @@ namespace
         // Web-origin download; progress feeds the tracker, cancellation takes effect between retries.
         Activities::Guard activity(ACTIVITY_DOWNLOAD, STR_DOWNLOADING, ACTIVITY_WEB, ACTIVITY_LOCAL);
 
-        std::string host;
-        std::string path;
-        if (SplitHttpUrl(job->url, &host, &path))
+        bool ok = false;
+        if (job->resumable && job->total_size > 0)
         {
-            bool ok = false;
+            // Carries its own retries; no outer loop.
+            BaseClient client;
+            client.SetReferer(job->referer);
+            if (client.Connect(job->host, "", ""))
+                ok = Actions::DownloadFileResumable(&client, job->path.c_str(), job->dest.c_str(),
+                                                    job->total_size, job->retries) == 1;
+        }
+        else
+        {
             for (int attempt = 0; attempt <= job->retries; attempt++)
             {
                 if (Activities::Stopped())
                     break;
 
                 BaseClient client;
-                if (client.Connect(host, "", "") && client.Get(job->dest, path) != 0)
+                client.SetReferer(job->referer);
+                if (client.Connect(job->host, "", "") && client.Get(job->dest, job->path) != 0)
                 {
                     ok = true;
                     break;
                 }
             }
-
-            if (!ok && !Activities::Stopped())
-                activity.fail("Failed to download");
         }
+
+        if (!ok && !Activities::Stopped())
+            activity.fail("Failed to download");
 
         delete job;
         return nullptr;
     }
 
-    // POST /__local__/download_url — downloads a plain URL to a local file; debrid/parallel options are ignored.
-    // Registered as a web-origin activity, cancellable between retries.
+    // POST /__local__/download_url — resolves the URL through the FileHost
+    // pipeline and downloads it to a local file as a web-origin activity.
     enum MHD_Result HandleDownloadUrl(struct MHD_Connection *connection, json_object *body)
     {
-        const char *url = JsonStr(body, "url");
-        const char *dest = JsonStr(body, "dest");
-        if (url == nullptr || dest == nullptr)
+        const char *url_param = JsonStr(body, "url");
+        const char *dest_param = JsonStr(body, "dest");
+        if (url_param == nullptr || dest_param == nullptr)
             return BadRequest(connection, "Required url, dest parameter missing");
+
+        const bool use_alldebrid = JsonBool(body, "use_alldebrid");
+        const bool use_realdebrid = JsonBool(body, "use_realdebrid");
+
+        if ((use_alldebrid && strlen(alldebrid_api_key) == 0) || (use_realdebrid && strlen(realdebrid_api_key) == 0))
+            return Failed(connection, MHD_HTTP_OK, "To use this function, an API Key needs to be configured in the ezRemote Client settings");
+
+        std::string url = url_param;
+        FileHost *filehost = FileHost::getFileHost(url, use_alldebrid, use_realdebrid);
+
+        if (!filehost->IsValidUrl())
+        {
+            delete filehost;
+            return Failed(connection, MHD_HTTP_OK, "InValid URL");
+        }
+
+        std::string download_url = filehost->GetDownloadUrl();
+        std::string referer = filehost->GetReferer();
+        if (download_url.empty())
+        {
+            delete filehost;
+            return Failed(connection, MHD_HTTP_OK, "Couldn't extract download url");
+        }
+        delete filehost;
 
         std::string host;
         std::string path;
-        if (!SplitHttpUrl(url, &host, &path))
-            return Failed(connection, MHD_HTTP_OK, "Invalid URL");
+        if (!SplitHttpUrl(download_url, &host, &path))
+            return Failed(connection, MHD_HTTP_OK, "InValid URL");
+
+        // Probe size and range support up front; dead links fail immediately.
+        uint64_t file_size = 0;
+        bool resumable = false;
+        {
+            BaseClient probe;
+            probe.SetReferer(referer);
+            probe.Connect(host, "", "");
+            if (!probe.Size(path, &file_size) || file_size == 0)
+                return Failed(connection, MHD_HTTP_OK, "Could not determine the file size from the download host");
+            resumable = probe.SupportsRange(path);
+        }
 
         UrlDownloadJob *job = new UrlDownloadJob();
-        job->url = url;
-        job->dest = dest;
+        job->host = host;
+        job->path = path;
+        job->referer = referer;
+        job->dest = dest_param;
+        job->total_size = file_size;
+        job->resumable = resumable;
 
         json_object *retries_obj = JsonGet(body, "retries");
         if (retries_obj != nullptr)

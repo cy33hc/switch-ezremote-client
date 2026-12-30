@@ -33,7 +33,8 @@ int BaseClient::DownloadProgressCallback(void* ptr, double dTotalToDownload, dou
     client->SetTransferredBytes((uint64_t)dNowDownloaded);
     client->SetTotalBytes((uint64_t)dTotalToDownload);
     Activities::ProgressCurrent(client->TransferredBytes(), client->TotalBytes());
-    return 0;
+    // Non-zero aborts the transfer on cancel/shutdown.
+    return Activities::Stopped() ? 1 : 0;
 }
 
 int BaseClient::UploadProgressCallback(void* ptr, double dTotalToDownload, double dNowDownloaded, double dTotalToUpload, double dNowUploaded)
@@ -46,7 +47,7 @@ int BaseClient::UploadProgressCallback(void* ptr, double dTotalToDownload, doubl
     client->SetTransferredBytes((uint64_t)dNowUploaded);
     client->SetTotalBytes((uint64_t)dTotalToUpload);
     Activities::ProgressCurrent(client->TransferredBytes(), client->TotalBytes());
-    return 0;
+    return Activities::Stopped() ? 1 : 0;
 }
 
 int BaseClient::Connect(const std::string &url, const std::string &username, const std::string &password)
@@ -65,6 +66,8 @@ int BaseClient::Connect(const std::string &url, const std::string &username, con
     client->SetCertificateFile(CACERT_FILE);
     client->SetBufferSize(512 * 1024);
     client->SetStallTimeout(45);
+    if (!this->referer.empty())
+        client->SetReferer(this->referer);
 
     if (Ping())
         this->connected = true;

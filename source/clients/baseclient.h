@@ -36,6 +36,13 @@ public:
     bool Ping();
     const char *LastResponse();
     int Quit();
+    void SetReferer(const std::string &referer)
+    {
+        this->referer = referer;
+        if (client != nullptr)
+            client->SetReferer(referer);
+    }
+    std::string GetReferer() { return this->referer; }
     ClientType clientType();
     uint32_t SupportedActions();
     bool SupportsRange(const std::string &path);
@@ -49,6 +56,7 @@ protected:
     CHTTPClient *client = nullptr;
     std::string base_path;
     std::string host_url;
+    std::string referer;
     char response[512] = {0};
     bool connected = false;
     bool range_supported = false;
