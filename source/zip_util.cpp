@@ -103,7 +103,8 @@ namespace ZipUtil
 
     int ZipAddFolder(struct archive *a, const std::string &path, int filename_start)
     {
-        if (filename_start > path.length())
+        // >= also covers a trailing-slash item, whose substring would be empty.
+        if (filename_start >= path.length())
         {
             return 1;
         }

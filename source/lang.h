@@ -160,7 +160,8 @@
 	FUNC(STR_CANCELLING)             \
 	FUNC(STR_ALLDEBRID)              \
 	FUNC(STR_REALDEBRID)             \
-	FUNC(STR_API_KEY)
+	FUNC(STR_API_KEY)                \
+	FUNC(STR_COMPRESS_FOR_DL_MSG)
 
 #define GET_VALUE(x) x,
 #define GET_STRING(x) #x,
@@ -170,7 +171,7 @@ enum
 	FOREACH_STR(GET_VALUE)
 };
 
-#define LANG_STRINGS_NUM 156
+#define LANG_STRINGS_NUM 157
 #define LANG_ID_SIZE 65
 #define LANG_STR_SIZE 384
 extern char lang_identifiers[LANG_STRINGS_NUM][LANG_ID_SIZE];

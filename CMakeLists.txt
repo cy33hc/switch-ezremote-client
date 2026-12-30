@@ -126,10 +126,6 @@ target_include_directories(${TARGET} PUBLIC
   ${DEVKITPRO}/portlibs/switch/include/freetype2
   ${IMGUI_DIR})
 
-file(COPY icons DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/romfs)
-file(COPY lang DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/romfs)
-file(COPY certs DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/romfs)
-
 set(WEB_ROMFS_DIR ${CMAKE_CURRENT_BINARY_DIR}/romfs/web)
 set(WEB_BUNDLE_LIST ${CMAKE_CURRENT_BINARY_DIR}/web_bundle_files.list)
 if(NOT EXISTS ${CMAKE_SOURCE_DIR}/web/dist/index.html)
@@ -137,8 +133,19 @@ if(NOT EXISTS ${CMAKE_SOURCE_DIR}/web/dist/index.html)
 endif()
 file(GLOB_RECURSE WEB_DIST_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/web/dist/*)
 file(WRITE ${WEB_BUNDLE_LIST} "${WEB_DIST_FILES}")
+# lang/, icons/ and certs/ reach the romfs at build time (PRE_LINK runs before
+# elf2nro packs the folder), so edits need no CMake re-run.
+file(GLOB_RECURSE LANG_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/lang/*)
+file(GLOB_RECURSE ICON_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/icons/*)
+file(GLOB_RECURSE CERT_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/certs/*)
 set_source_files_properties(source/main.cpp PROPERTIES
-  OBJECT_DEPENDS "${WEB_DIST_FILES};${WEB_BUNDLE_LIST}")
+  OBJECT_DEPENDS "${WEB_DIST_FILES};${WEB_BUNDLE_LIST};${LANG_FILES};${ICON_FILES};${CERT_FILES}")
+add_custom_command(TARGET ${TARGET} PRE_LINK
+  COMMAND ${CMAKE_COMMAND} -E rm -rf ${CMAKE_CURRENT_BINARY_DIR}/romfs/lang ${CMAKE_CURRENT_BINARY_DIR}/romfs/icons ${CMAKE_CURRENT_BINARY_DIR}/romfs/certs
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/lang ${CMAKE_CURRENT_BINARY_DIR}/romfs/lang
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/icons ${CMAKE_CURRENT_BINARY_DIR}/romfs/icons
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/certs ${CMAKE_CURRENT_BINARY_DIR}/romfs/certs
+  VERBATIM)
 add_custom_command(TARGET ${TARGET} PRE_LINK
   COMMAND sh -c "if [ -f '${CMAKE_SOURCE_DIR}/web/dist/index.html' ]; then rm -rf '${WEB_ROMFS_DIR}'; mkdir -p '${WEB_ROMFS_DIR}'; cp -a '${CMAKE_SOURCE_DIR}/web/dist/.' '${WEB_ROMFS_DIR}/'; fi"
   VERBATIM)

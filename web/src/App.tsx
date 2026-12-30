@@ -486,12 +486,13 @@ export default function App() {
       notify("Select something to download", "error");
       return;
     }
-    if (localSelected.length === 1) {
+    const hasDir = localSelected.some((entry) => entry.type === "dir");
+    if (localSelected.length === 1 && !hasDir) {
       api.triggerDownload(api.downloadFileUrl(joinPath(path, localSelected[0].name)));
       return;
     }
-    // fetch-based: a cancelled/failed zip answers with JSON, which an anchor would navigate to.
-    const name = "ezremote-client.zip";
+    // Folders need the zip endpoint; fetch-based so cancel/errors toast instead of navigating.
+    const name = localSelected.length === 1 ? `${localSelected[0].name}.zip` : "ezremote-client.zip";
     void run("Downloading…", async () => {
       await api.downloadToBlob(
         api.downloadMultipleUrl(localSelected.map((entry) => joinPath(path, entry.name)), name),
@@ -1104,6 +1105,7 @@ export default function App() {
     if (entry) {
       if (entry.type === "dir") {
         items.push({ label: "Open", icon: "folder", onSelect: () => setPath(joinPath(path, entry.name)) });
+        items.push({ label: "Download from Switch", icon: "download", onSelect: downloadSelection });
         items.push({ label: "Upload to Switch", icon: "upload", onSelect: () => uploadRef.current?.click() });
         items.push({ label: "Download from URL", icon: "link", onSelect: () => setUrlOpen(true) });
       } else {

@@ -170,6 +170,7 @@ char lang_strings[LANG_STRINGS_NUM][LANG_STR_SIZE] = {
 	"AllDebrid",                                                                           // STR_ALLDEBRID
 	"Real-Debrid",                                                                         // STR_REALDEBRID
 	"API Key",                                                                             // STR_API_KEY
+	"Compressing items into zip for download",                                            // STR_COMPRESS_FOR_DL_MSG
 };
 
 bool needs_extended_font = false;
