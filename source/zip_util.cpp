@@ -59,6 +59,18 @@ namespace ZipUtil
 
         while (1)
         {
+            // Cancelled mid-file: keep the bytes written so far and report
+            // success so callers take their cancel paths. libarchive records
+            // the short size when the archive is finalized, so the partial
+            // zip stays readable (complete entries included).
+            if (Activities::Stopped())
+            {
+                free(buf);
+                FS::Close(fd);
+                archive_entry_free(entry);
+                return 1;
+            }
+
             int read = FS::Read(fd, buf, TRANSFER_SIZE);
             if (read < 0)
             {
@@ -139,7 +151,10 @@ namespace ZipUtil
             {
                 dirent = readdir(dfd);
                 if (Activities::Stopped())
+                {
+                    closedir(dfd);
                     return 1;
+                }
                 if (dirent != NULL && strcmp(dirent->d_name, ".") != 0 && strcmp(dirent->d_name, "..") != 0)
                 {
                     int new_path_length = path.length() + strlen(dirent->d_name) + 2;

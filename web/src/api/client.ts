@@ -112,8 +112,10 @@ export async function move(items: string[], newPath: string, options: CopyOption
   return Array.isArray(data.conflicts) ? data.conflicts : [];
 }
 
-export async function extract(item: string, destination: string, folderName: string): Promise<void> {
-  await request("/__local__/extract", { item, destination, folderName });
+/** Extracts a local archive; resolves to true when the job was cancelled (partial files stay). */
+export async function extract(item: string, destination: string, folderName: string): Promise<boolean> {
+  const data = await request<{ result?: { cancelled?: boolean } }>("/__local__/extract", { item, destination, folderName });
+  return data.result?.cancelled === true;
 }
 
 /** Extracts an archive that lives on the remote server into a local folder. */
@@ -125,8 +127,10 @@ export async function createLocalFile(path: string): Promise<void> {
   await request("/__local__/newfile", { path });
 }
 
-export async function compress(items: string[], destination: string, compressedFilename: string): Promise<void> {
-  await request("/__local__/compress", { items, destination, compressedFilename });
+/** Compresses items into a zip; resolves to true when the job was cancelled (partial archive stays). */
+export async function compress(items: string[], destination: string, compressedFilename: string): Promise<boolean> {
+  const data = await request<{ result?: { cancelled?: boolean } }>("/__local__/compress", { items, destination, compressedFilename });
+  return data.result?.cancelled === true;
 }
 
 /** Returns the raw text content of a local file. */

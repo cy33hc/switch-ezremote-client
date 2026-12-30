@@ -235,6 +235,15 @@ namespace
                         "{ \"result\": { \"success\": true, \"error\": null } }");
     }
 
+    // { "result": { "success": true, "error": null, "cancelled": true } }
+    // The job stopped on purpose (user cancel) rather than finished; the UI
+    // shows "Cancelled" instead of a success toast.
+    enum MHD_Result SuccessCancelled(struct MHD_Connection *connection)
+    {
+        return SendJson(connection, MHD_HTTP_OK,
+                        "{ \"result\": { \"success\": true, \"error\": null, \"cancelled\": true } }");
+    }
+
     // { "result": { "success": false, "error": "<msg>" } }  (msg is escaped)
     enum MHD_Result Failed(struct MHD_Connection *connection,
                            unsigned int status,
@@ -1758,7 +1767,7 @@ namespace
                 if (Activities::Stopped())
                 {
                     Activities::Finish(activity.id, ACTIVITY_CANCELLED);
-                    return Success(connection);
+                    return SuccessCancelled(connection);
                 }
                 FS::Rm(zip_path.c_str());
                 activity.fail("Failed to create zip");
@@ -1769,7 +1778,10 @@ namespace
         archive_write_free(zf);
 
         if (Activities::Stopped())
+        {
             Activities::Finish(activity.id, ACTIVITY_CANCELLED);
+            return SuccessCancelled(connection);
+        }
         return Success(connection);
     }
 
@@ -1800,7 +1812,7 @@ namespace
             if (Activities::Stopped())
             {
                 Activities::Finish(activity.id, ACTIVITY_CANCELLED);
-                return Success(connection);
+                return SuccessCancelled(connection);
             }
             activity.fail("Failed to extract file");
             return Failed(connection, MHD_HTTP_OK, "Failed to extract file");
@@ -3561,6 +3573,23 @@ namespace
             return ret;
         }
 
+        // The activity tracker never touches the filesystem, so cancel/clear
+        // must stay reachable while a long local handler (compress, extract,
+        // copy, move) holds the request mutex; otherwise the cancel would only
+        // be processed after the job already finished.
+        if (strcmp(url, "/__local__/activities/cancel") == 0)
+        {
+            enum MHD_Result ret = HandleActivitiesCancel(connection, body);
+            json_object_put(body);
+            return ret;
+        }
+        if (strcmp(url, "/__local__/activities/clear") == 0)
+        {
+            enum MHD_Result ret = HandleActivitiesClear(connection);
+            json_object_put(body);
+            return ret;
+        }
+
         pthread_mutex_lock(&g_request_mutex);
 
         enum MHD_Result ret;
@@ -3599,11 +3628,6 @@ namespace
             ret = HandleLogin(connection, body);
         else if (strcmp(url, "/__local__/logout") == 0)
             ret = HandleLogout(connection);
-        // ---- activities: tracker endpoints ----
-        else if (strcmp(url, "/__local__/activities/cancel") == 0)
-            ret = HandleActivitiesCancel(connection, body);
-        else if (strcmp(url, "/__local__/activities/clear") == 0)
-            ret = HandleActivitiesClear(connection);
         else
             ret = SendText(connection, MHD_HTTP_NOT_FOUND, "Not Found", "text/plain");
 
