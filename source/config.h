@@ -46,9 +46,6 @@
 #define CONFIG_ALLDEBRID_API_KEY "alldebrid_api_key"
 #define CONFIG_REALDEBRID_API_KEY "realdebrid_api_key"
 
-#define CONFIG_FAVORITE_URLS "favorite_urls"
-#define MAX_FAVORITE_URLS 30
-
 #define CONFIG_LOCAL_DIRECTORY "local_directory"
 #define CONFIG_REMOTE_DIRECTORY "remote_directory"
 
@@ -108,7 +105,6 @@ extern char last_site[32];
 extern char web_last_site[32];
 extern char display_site[32];
 extern char language[128];
-extern char favorite_urls[MAX_FAVORITE_URLS][512];
 extern RemoteSettings *remote_settings;
 extern RemoteClient *remoteclient;
 extern int max_edit_file_size;
@@ -123,7 +119,6 @@ namespace CONFIG
     void SaveSiteConfig(const std::string &site);
     // Persists just the web UI's selected site name.
     void SaveWebSite(const std::string &site);
-    void SaveFavoriteUrl(int index, char *url);
     // Web UI password stored encrypted in [HttpServer]; the HTTP server owns
     // the runtime copy and the session cookies.
     std::string GetWebPassword();

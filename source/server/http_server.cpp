@@ -1103,7 +1103,7 @@ namespace
         return ret;
     }
 
-    // ---------- /__local__/ language, settings, sites, favorites ----------
+    // ---------- /__local__/ language, settings, sites ----------
 
     // GET /__local__/lang — the console's current language.
     enum MHD_Result HandleLang(struct MHD_Connection *connection)
@@ -1376,85 +1376,6 @@ namespace
         pthread_mutex_unlock(&g_site_mutex);
 
         CONFIG::SaveWebSite(name);
-        return Success(connection);
-    }
-
-    // GET /__local__/favorites — saved package URLs (config.ini storage).
-    enum MHD_Result HandleFavorites(struct MHD_Connection *connection)
-    {
-        json_object *list = json_object_new_array();
-
-        for (int i = 0; i < MAX_FAVORITE_URLS; i++)
-        {
-            if (strlen(favorite_urls[i]) == 0)
-                continue;
-
-            json_object *item = json_object_new_object();
-            json_object_object_add(item, "index", json_object_new_int(i));
-            json_object_object_add(item, "url", json_object_new_string(favorite_urls[i]));
-            json_object_array_add(list, item);
-        }
-
-        json_object *result = json_object_new_object();
-        json_object_object_add(result, "favorites", list);
-        json_object_object_add(result, "capacity", json_object_new_int(MAX_FAVORITE_URLS));
-        const char *str = json_object_to_json_string(result);
-        enum MHD_Result ret = SendJson(connection, MHD_HTTP_OK, str);
-        json_object_put(result);
-        return ret;
-    }
-
-    // POST /__local__/favorites/save — stores a URL. Without a usable index it
-    // takes the first free slot; returns the slot it landed in.
-    enum MHD_Result HandleSaveFavorite(struct MHD_Connection *connection, json_object *body)
-    {
-        const char *url = JsonStr(body, "url");
-        if (url == nullptr || url[0] == '\0')
-            return BadRequest(connection, "Required url parameter missing");
-
-        int index = -1;
-        json_object *index_obj = JsonGet(body, "index");
-        if (index_obj != nullptr)
-            index = json_object_get_int(index_obj);
-
-        if (index < 0 || index >= MAX_FAVORITE_URLS)
-        {
-            index = -1;
-            for (int i = 0; i < MAX_FAVORITE_URLS; i++)
-            {
-                if (strlen(favorite_urls[i]) == 0)
-                {
-                    index = i;
-                    break;
-                }
-            }
-        }
-
-        if (index < 0)
-            return Failed(connection, MHD_HTTP_OK, "All favourite slots are in use");
-
-        snprintf(favorite_urls[index], sizeof(favorite_urls[index]), "%s", url);
-        CONFIG::SaveFavoriteUrl(index, favorite_urls[index]);
-
-        json_object *result = json_object_new_object();
-        json_object_object_add(result, "index", json_object_new_int(index));
-        const char *str = json_object_to_json_string(result);
-        enum MHD_Result ret = SendJson(connection, MHD_HTTP_OK, str);
-        json_object_put(result);
-        return ret;
-    }
-
-    // POST /__local__/favorites/remove — clears one slot.
-    enum MHD_Result HandleRemoveFavorite(struct MHD_Connection *connection, json_object *body)
-    {
-        json_object *index_obj = JsonGet(body, "index");
-        const int index = index_obj != nullptr ? json_object_get_int(index_obj) : -1;
-
-        if (index < 0 || index >= MAX_FAVORITE_URLS)
-            return BadRequest(connection, "Unknown favourite");
-
-        favorite_urls[index][0] = '\0';
-        CONFIG::SaveFavoriteUrl(index, favorite_urls[index]);
         return Success(connection);
     }
 
@@ -3566,8 +3487,6 @@ namespace
                 return HandleGetSettings(connection);
             if (strcmp(url, "/__local__/servers") == 0)
                 return HandleServers(connection);
-            if (strcmp(url, "/__local__/favorites") == 0)
-                return HandleFavorites(connection);
             if (strcmp(url, "/__local__/downloadFile") == 0)
                 return HandleDownloadFile(connection);
             if (strcmp(url, "/__local__/downloadMultiple") == 0)
@@ -3647,17 +3566,13 @@ namespace
             ret = HandleGetContent(connection, body);
         else if (strcmp(url, "/__local__/edit") == 0)
             ret = HandleEdit(connection, body);
-        // ---- settings, sites, favorites ----
+        // ---- settings, sites ----
         else if (strcmp(url, "/__local__/settings") == 0)
             ret = HandleSaveSettings(connection, body);
         else if (strcmp(url, "/__local__/server") == 0)
             ret = HandleSaveServer(connection, body);
         else if (strcmp(url, "/__local__/server/select") == 0)
             ret = HandleSelectServer(connection, body);
-        else if (strcmp(url, "/__local__/favorites/save") == 0)
-            ret = HandleSaveFavorite(connection, body);
-        else if (strcmp(url, "/__local__/favorites/remove") == 0)
-            ret = HandleRemoveFavorite(connection, body);
         // ---- archive operations ----
         else if (strcmp(url, "/__local__/compress") == 0)
             ret = HandleCompress(connection, body);

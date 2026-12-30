@@ -224,23 +224,6 @@ export async function remoteRemove(site: string, files: string[], dirs: string[]
   await request("/__remote__/remove", { site, files, dirs });
 }
 
-export interface Favorite {
-  index: number;
-  url: string;
-}
-
-export async function listFavorites(): Promise<{ favorites: Favorite[]; capacity: number }> {
-  return request<{ favorites: Favorite[]; capacity: number }>("/__local__/favorites");
-}
-
-export async function saveFavorite(url: string, index?: number): Promise<{ index: number }> {
-  return request<{ index: number }>("/__local__/favorites/save", { url, index });
-}
-
-export async function removeFavorite(index: number): Promise<void> {
-  await request("/__local__/favorites/remove", { index });
-}
-
 export interface Settings {
   language: string;
   languages: string[];
