@@ -2395,23 +2395,31 @@ const URL_OPTIONS_KEY = "ezremote.urlOptions";
 
 type DebridChoice = "none" | "alldebrid" | "realdebrid";
 
-function loadUrlOptions(): { debrid: DebridChoice } {
+// Remembers the dialog's choices between opens: the debrid host plus the
+// transfer settings.  Empty max retries means "use the server's default".
+function loadUrlOptions(): { debrid: DebridChoice; maxRetries: string; numThreads: string } {
+  let maxRetries = "";
+  let numThreads = "2";
   try {
     const raw = window.localStorage.getItem(URL_OPTIONS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<{
         alldebrid: boolean;
         realdebrid: boolean;
+        maxRetries: string;
+        numThreads: string;
       }>;
+      if (typeof parsed.maxRetries === "string") maxRetries = parsed.maxRetries;
+      if (typeof parsed.numThreads === "string") numThreads = parsed.numThreads;
       const debrid: DebridChoice =
         parsed.alldebrid === true ? "alldebrid" : parsed.realdebrid === true ? "realdebrid" : "none";
-      return { debrid };
+      return { debrid, maxRetries, numThreads };
     }
   } catch {
     // Ignore unreadable or malformed values.
   }
 
-  return { debrid: "none" };
+  return { debrid: "none", maxRetries, numThreads };
 }
 
 function UrlDialog({
@@ -2430,9 +2438,9 @@ function UrlDialog({
   // Only one file host can be used at a time; "none" keeps it a plain link.
   const [debrid, setDebrid] = useState<DebridChoice>(() => loadUrlOptions().debrid);
   // Download-only transfer settings; empty max retries means "use the
-  // server's default".
-  const [maxRetries, setMaxRetries] = useState("");
-  const [numThreads, setNumThreads] = useState("2");
+  // server's default".  Both are remembered between dialogs.
+  const [maxRetries, setMaxRetries] = useState(() => loadUrlOptions().maxRetries);
+  const [numThreads, setNumThreads] = useState(() => loadUrlOptions().numThreads);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -2448,12 +2456,14 @@ function UrlDialog({
         JSON.stringify({
           alldebrid: debrid === "alldebrid",
           realdebrid: debrid === "realdebrid",
+          maxRetries,
+          numThreads,
         }),
       );
     } catch {
       // Storage can be unavailable in private modes.
     }
-  }, [debrid]);
+  }, [debrid, maxRetries, numThreads]);
 
   const canSubmit = Boolean(url.trim()) && Boolean(fileName.trim());
 
