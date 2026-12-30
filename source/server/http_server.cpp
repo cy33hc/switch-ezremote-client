@@ -8,9 +8,10 @@ extern "C" {
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdarg.h>
 #include <string.h>
 #include <unistd.h>
-#include <sys/stat.h>
+#include <arpa/inet.h>
 #include <json-c/json.h>
 #include <openssl/rand.h>
 #include <atomic>
@@ -26,6 +27,9 @@ extern "C" {
 #include "clients/baseclient.h"
 #include "config.h"
 #include "fs.h"
+// The /stop handler flips the GUI loop's global done flag to shut the app
+// down from the browser (as on PS3).
+#include "gui.h"
 #include "lang.h"
 #include "remote_pool.h"
 #include "util.h"
@@ -37,6 +41,17 @@ char compressed_file_path[1024] = {0};
 
 namespace
 {
+    // MHD's error log (MHD_USE_ERROR_LOG) to stdout — nxlink streams it back
+    // to the dev machine; MHD says more about a failed daemon start than the
+    // NULL return does.
+    void MhdLog(void *cls, const char *fmt, va_list ap)
+    {
+        (void)cls;
+        fputs("MHD: ", stdout);
+        vfprintf(stdout, fmt, ap);
+        fflush(stdout);
+    }
+
     // Reported by /version. Keep in sync with the CMake project version.
     const char kVersion[] = "1.0.17";
 
@@ -418,33 +433,6 @@ namespace
         return true;
     }
 
-    // Serves a web asset; libmicrohttpd copies the buffer (RESPMEM_MUST_COPY) after this returns.
-    enum MHD_Result ServeWebFile(struct MHD_Connection *connection, const std::string &path)
-    {
-        if (!FS::FileExists(path))
-            return SendText(connection, MHD_HTTP_NOT_FOUND, "Not Found", "text/plain");
-
-        const int64_t size = FS::GetSize(path);
-        if (size < 0)
-            return SendText(connection, MHD_HTTP_NOT_FOUND, "Not Found", "text/plain");
-
-        std::vector<char> data = FS::Load(path);
-        if (data.empty())
-            return SendText(connection, MHD_HTTP_NOT_FOUND, "Not Found", "text/plain");
-
-        struct MHD_Response *response = MHD_create_response_from_buffer(
-            (size_t)size, data.data(), MHD_RESPMEM_MUST_COPY);
-        if (response == nullptr)
-            return SendText(connection, MHD_HTTP_INTERNAL_SERVER_ERROR, "Internal Server Error", "text/plain");
-
-        MHD_add_response_header(response, MHD_HTTP_HEADER_CONTENT_TYPE, ContentTypeForPath(path));
-        MHD_add_response_header(response, MHD_HTTP_HEADER_ACCESS_CONTROL_ALLOW_ORIGIN, "*");
-
-        enum MHD_Result ret = MHD_queue_response(connection, MHD_HTTP_OK, response);
-        MHD_destroy_response(response);
-        return ret;
-    }
-
     // ---------- filesystem helpers (ported from the PS4 server) ----------
 
     std::string TrimSlash(std::string path)
@@ -460,27 +448,6 @@ namespace
         if (pos == std::string::npos)
             return path;
         return path.substr(pos + 1);
-    }
-
-    // "rwxr-xr-x" (optionally with a leading 'd'/'-') -> mode bits, or -1.
-    int ParseRights(const char *rights)
-    {
-        std::string text(rights);
-        if (text.size() == 10 && (text[0] == 'd' || text[0] == '-'))
-            text = text.substr(1);
-        if (text.size() != 9)
-            return -1;
-
-        int mode = 0;
-        for (int i = 0; i < 9; i++)
-        {
-            const char c = text[i];
-            if (c == 'r' || c == 'w' || c == 'x' || c == 's' || c == 't')
-                mode |= 1 << (8 - i);
-            else if (c != '-' && c != ' ')
-                return -1;
-        }
-        return mode;
     }
 
     void AddConflict(json_object *conflicts, const std::string &src, const std::string &dest)
@@ -650,7 +617,6 @@ namespace
 
             json_object *new_file = json_object_new_object();
             json_object_object_add(new_file, "name", json_object_new_string(entry.name.c_str()));
-            json_object_object_add(new_file, "rights", json_object_new_string(entry.rights));
             json_object_object_add(new_file, "date", json_object_new_string(display_date));
             json_object_object_add(new_file, "size", json_object_new_string(size_str));
             json_object_object_add(new_file, "type", json_object_new_string(entry.isDir ? "dir" : "file"));
@@ -764,22 +730,6 @@ namespace
 
         if (!FS::Save(item, content, (uint32_t)content_len))
             return Failed(connection, MHD_HTTP_OK, "Failed to save content to file.");
-        return Success(connection);
-    }
-
-    enum MHD_Result HandleChmod(struct MHD_Connection *connection, json_object *body)
-    {
-        const char *path = JsonStr(body, "path");
-        const char *rights = JsonStr(body, "rights");
-        if (path == nullptr || rights == nullptr)
-            return BadRequest(connection, "Required path and rights parameters missing");
-
-        const int mode = ParseRights(rights);
-        if (mode < 0)
-            return Failed(connection, MHD_HTTP_OK, "Expected rights like rwxr-xr-x");
-
-        if (chmod(path, (mode_t)mode) != 0)
-            return Failed(connection, MHD_HTTP_OK, "Could not change permissions");
         return Success(connection);
     }
 
@@ -1617,6 +1567,45 @@ namespace
         return ret;
     }
 
+    // Serves a web asset from romfs:/web.  Streams through the same block
+    // reader the download endpoints use: MHD's single-buffer response path
+    // resets the connection on libnx once a body outgrows the socket buffer
+    // (the 672 KB JS bundle died at 0 bytes while the 270 KB favicon got
+    // through), while the block-wise reader is proven on hardware.  No
+    // Accept-Ranges here — Range is not parsed on this path, same as before.
+    enum MHD_Result ServeWebFile(struct MHD_Connection *connection, const std::string &path)
+    {
+        if (!FS::FileExists(path))
+            return SendText(connection, MHD_HTTP_NOT_FOUND, "Not Found", "text/plain");
+
+        const int64_t size = FS::GetSize(path);
+        if (size < 0)
+            return SendText(connection, MHD_HTTP_NOT_FOUND, "Not Found", "text/plain");
+
+        const int fd = FS::OpenRead(path);
+        if (fd < 0)
+            return SendText(connection, MHD_HTTP_NOT_FOUND, "Not Found", "text/plain");
+
+        DownloadState *state = new DownloadState();
+        state->fd = fd;
+        state->base = 0;
+
+        struct MHD_Response *response = MHD_create_response_from_callback(
+            (uint64_t)size, kDownloadBlockSize, &DownloadReader, state, &DownloadFree);
+        if (response == nullptr)
+        {
+            DownloadFree(state);
+            return SendText(connection, MHD_HTTP_INTERNAL_SERVER_ERROR, "Internal Server Error", "text/plain");
+        }
+
+        MHD_add_response_header(response, MHD_HTTP_HEADER_CONTENT_TYPE, ContentTypeForPath(path));
+        MHD_add_response_header(response, MHD_HTTP_HEADER_ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+
+        const enum MHD_Result ret = MHD_queue_response(connection, MHD_HTTP_OK, response);
+        MHD_destroy_response(response);
+        return ret;
+    }
+
     // GET /__local__/downloadFile?path= — streams one local file. A Range
     // request is answered with 206 so an interrupted download can resume.
     enum MHD_Result HandleDownloadFile(struct MHD_Connection *connection)
@@ -2438,7 +2427,6 @@ namespace
             json_object_object_add(item, "type", json_object_new_string(entry.isDir ? "dir" : "file"));
             json_object_object_add(item, "size", json_object_new_string(size_str));
             json_object_object_add(item, "date", json_object_new_string(display_date));
-            json_object_object_add(item, "rights", json_object_new_string(entry.rights));
             json_object_array_add(entries, item);
         }
 
@@ -3063,12 +3051,12 @@ namespace
         }
 
         UpdateTransfer(job->id, *loaded, job->total, BaseName(src));
-        int64_t size = 0;
+        uint64_t size = 0;
         client->Size(src, &size);
 
         // Resumable path like the native UI: <dest>.part kept for retry; large files use the parallel download
         // when the site's parallel_download_threads allows.
-        if (size > 0 && (uint64_t)size > (uint64_t)job->settings.resume_file_size && client->SupportsRange(src))
+        if (size > 0 && size > (uint64_t)job->settings.resume_file_size && client->SupportsRange(src))
         {
             int ret;
             if (job->settings.parallel_download_threads > 1)
@@ -3166,9 +3154,9 @@ namespace
                     job->total += RemoteTreeSize(client, item.path, job->skip);
                 else
                 {
-                    int64_t size = 0;
+                    uint64_t size = 0;
                     if (client->Size(item.path, &size) && size > 0)
-                        job->total += (uint64_t)size;
+                        job->total += size;
                 }
             }
         }
@@ -3649,8 +3637,6 @@ namespace
             ret = HandleGetContent(connection, body);
         else if (strcmp(url, "/__local__/edit") == 0)
             ret = HandleEdit(connection, body);
-        else if (strcmp(url, "/__local__/chmod") == 0)
-            ret = HandleChmod(connection, body);
         // ---- settings, sites, favorites ----
         else if (strcmp(url, "/__local__/settings") == 0)
             ret = HandleSaveSettings(connection, body);
@@ -3771,11 +3757,35 @@ namespace HttpServer
 
         g_thread_active.store(true);
 
-        g_daemon = MHD_start_daemon(MHD_USE_POLL_INTERNAL_THREAD,
-                                    http_server_port,
+        // The daemon options follow the set proven on hardware (see
+        // third_parties/libmicrohttpd/mhd_switch_test.c, itself modelled on
+        // Chiral-FTP): thread-per-connection + internal polling thread +
+        // poll backend, an explicit 128 KiB thread stack, a short connection
+        // timeout, and MHD's error log routed to stdout.  Binding an explicit
+        // IPv4 INADDR_ANY matters: the "any" address MHD picks for a bare
+        // port number is an IPv6 one, and the console's socket service may
+        // not accept it (MHD_start_daemon then returns NULL).  Note the
+        // socketpair shim behind MHD's ITC needs the network to be up, so
+        // Wi-Fi must be connected before launching.
+        struct sockaddr_in addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(http_server_port);
+        addr.sin_addr.s_addr = INADDR_ANY;
+
+        g_daemon = MHD_start_daemon(MHD_USE_THREAD_PER_CONNECTION
+                                    | MHD_USE_INTERNAL_POLLING_THREAD
+                                    | MHD_USE_POLL
+                                    | MHD_USE_ERROR_LOG,
+                                    0,
                                     nullptr, nullptr,
                                     &HandleRequest, nullptr,
+                                    MHD_OPTION_EXTERNAL_LOGGER, &MhdLog, nullptr,
+                                    MHD_OPTION_THREAD_STACK_SIZE, (size_t)(128 * 1024),
+                                    MHD_OPTION_CONNECTION_TIMEOUT, (unsigned int)15,
                                     MHD_OPTION_NOTIFY_COMPLETED, &RequestCompleted, nullptr,
+                                    MHD_OPTION_SOCK_ADDR_LEN, (socklen_t)sizeof(addr),
+                                    (const struct sockaddr *)&addr,
                                     MHD_OPTION_END);
         if (g_daemon == nullptr)
         {

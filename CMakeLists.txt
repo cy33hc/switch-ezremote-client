@@ -52,6 +52,7 @@ add_executable(${TARGET}
   source/remote_pool.cpp
   source/ime_dialog.cpp
   source/zip_util.cpp
+  source/server/http_server.cpp
   source/imgui_impl_switch.cpp
   source/textures.cpp
   ${LIBNSBMP}/libnsbmp.c
@@ -106,6 +107,7 @@ target_link_libraries(${TARGET} PUBLIC
   mbedcrypto
   mbedx509
   crypto
+  microhttpd
   z
 )
 
@@ -117,6 +119,19 @@ target_include_directories(${TARGET} PUBLIC
 file(COPY icons DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/romfs)
 file(COPY lang DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/romfs)
 file(COPY certs DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/romfs)
+
+set(WEB_ROMFS_DIR ${CMAKE_CURRENT_BINARY_DIR}/romfs/web)
+set(WEB_BUNDLE_LIST ${CMAKE_CURRENT_BINARY_DIR}/web_bundle_files.list)
+if(NOT EXISTS ${CMAKE_SOURCE_DIR}/web/dist/index.html)
+  message(WARNING "web/dist missing — run 'npm run build' in web/ first; the HTTP server will 404 on /")
+endif()
+file(GLOB_RECURSE WEB_DIST_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/web/dist/*)
+file(WRITE ${WEB_BUNDLE_LIST} "${WEB_DIST_FILES}")
+set_source_files_properties(source/main.cpp PROPERTIES
+  OBJECT_DEPENDS "${WEB_DIST_FILES};${WEB_BUNDLE_LIST}")
+add_custom_command(TARGET ${TARGET} PRE_LINK
+  COMMAND sh -c "if [ -f '${CMAKE_SOURCE_DIR}/web/dist/index.html' ]; then rm -rf '${WEB_ROMFS_DIR}'; mkdir -p '${WEB_ROMFS_DIR}'; cp -a '${CMAKE_SOURCE_DIR}/web/dist/.' '${WEB_ROMFS_DIR}/'; fi"
+  VERBATIM)
 dkp_add_asset_target(${TARGET}_romfs ${CMAKE_CURRENT_BINARY_DIR}/romfs)
 
 nx_generate_nacp(${TARGET}.nacp

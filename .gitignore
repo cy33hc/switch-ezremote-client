@@ -15,3 +15,8 @@ nohup.out
 *PLAN*.md
 .vscode
 .docker-cfg
+# web/ build inputs (web/.gitignore covers these too; keep the root in sync).
+# NOTE: web/dist is intentionally tracked — it is packed into the NRO's
+# romfs so docker/CI builds need no Node (see WEBUI_PORT_PLAN.md §5.4).
+web/node_modules/
+web/tsconfig.tsbuildinfo

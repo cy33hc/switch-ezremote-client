@@ -1529,9 +1529,7 @@ export default function App() {
       {properties ? <PropertiesDialog
         entry={properties}
         path={activePane === "local" ? path : remotePath}
-        remote={activePane !== "local"}
         onClose={() => setProperties(null)}
-        onRefresh={refresh}
       /> : null}
       {powerMenu ? (
         <>

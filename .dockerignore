@@ -7,3 +7,6 @@ build-old
 _deps
 nohup.out
 *.nro
+# The dockerfile only COPYs third_parties/; keep the (large) web dependency
+# tree out of the build context.
+web/node_modules

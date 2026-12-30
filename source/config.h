@@ -26,6 +26,7 @@
 #define CONFIG_SHOW_ACTIVITY_DIALOG "show_activity_dialog"
 #define CONFIG_SHOW_HIDDEN_FILES "show_hidden_files"
 #define CONFIG_MAX_EDIT_FILE_SIZE "max_edit_file_size"
+#define CONFIG_TMP_FOLDER_PATH "temp_folder"
 
 #define CONFIG_REMOTE_SERVER "remote_server"
 #define CONFIG_REMOTE_SERVER_USER "remote_server_user"

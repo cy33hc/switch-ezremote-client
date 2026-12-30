@@ -1,4 +1,6 @@
+#include <arpa/inet.h>
 #include <cstdlib>
+#include <unistd.h>
 
 #include <switch.h>
 
@@ -8,6 +10,7 @@
 #include "gui.h"
 #include "activity.h"
 #include "dbglogger.h"
+#include "server/http_server.h"
 
 static SetLanguage lang;
 
@@ -31,6 +34,20 @@ namespace Services
     GUI::Init(GUI::GetFontTypeForLanguage());
     plExit();
 
+    // Web UI + JSON API server (libmicrohttpd, port 9090).  The network is
+    // already up via socketInitializeDefault() above; Start() returns once
+    // the listener is up (or the start failed).
+    if (!HttpServer::Start())
+      printf("HTTP server could not start on port %d\n", http_server_port);
+    else
+    {
+      // gethostid() yields the console's IP once the network is associated.
+      uint32_t ip = ntohl(gethostid());
+      printf("HTTP server up: http://%u.%u.%u.%u:%d/\n",
+             (ip >> 24) & 0xff, (ip >> 16) & 0xff, (ip >> 8) & 0xff, ip & 0xff,
+             http_server_port);
+    }
+
     return 0;
   }
 
@@ -52,6 +69,8 @@ int main(int argc, char* argv[])
 
   GUI::RenderLoop();
 
+  // Shut the HTTP server down before tearing down activities/services.
+  HttpServer::Stop();
   // Give cancellable workers a moment to notice the shutdown and unwind.
   Activities::Shutdown();
   for (int i = 0; i < 50 && Activities::AnyRunning(); i++)

@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <archive.h>
 #include "clients/remote_client.h"
+// RemoteArchiveData carries the FTP transfer callback typedef.
+#include "clients/ftpclient.h"
 #include "common.h"
 #include "fs.h"
 

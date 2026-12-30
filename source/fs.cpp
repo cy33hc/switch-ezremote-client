@@ -360,13 +360,6 @@ namespace FS
                 }
                 struct stat file_stat = {0};
                 stat(entry.path.c_str(), &file_stat);
-                // Derive the 9-character permission string (rwxrwxrwx) from the
-                // stat mode, matching the web UI's expected rights format.
-                // S_IRUSR is the top permission bit, so shifting it right walks
-                // user/group/other r,w,x in order.
-                for (int ri = 0; ri < 9; ri++)
-                    entry.rights[ri] = (file_stat.st_mode & (S_IRUSR >> ri)) ? "rwx"[ri % 3] : '-';
-                entry.rights[9] = '\0';
                 struct tm tm = *localtime(&file_stat.st_mtim.tv_sec);
                 entry.modified.day = tm.tm_mday;
                 entry.modified.month = tm.tm_mon + 1;
