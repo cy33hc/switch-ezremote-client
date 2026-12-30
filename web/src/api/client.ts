@@ -112,7 +112,7 @@ export async function move(items: string[], newPath: string, options: CopyOption
   return Array.isArray(data.conflicts) ? data.conflicts : [];
 }
 
-/** Extracts a local archive; resolves to true when the job was cancelled (partial files stay). */
+/** Extracts a local archive; true when cancelled. */
 export async function extract(item: string, destination: string, folderName: string): Promise<boolean> {
   const data = await request<{ result?: { cancelled?: boolean } }>("/__local__/extract", { item, destination, folderName });
   return data.result?.cancelled === true;
@@ -127,7 +127,7 @@ export async function createLocalFile(path: string): Promise<void> {
   await request("/__local__/newfile", { path });
 }
 
-/** Compresses items into a zip; resolves to true when the job was cancelled (partial archive stays). */
+/** Compresses items into a zip; true when cancelled. */
 export async function compress(items: string[], destination: string, compressedFilename: string): Promise<boolean> {
   const data = await request<{ result?: { cancelled?: boolean } }>("/__local__/compress", { items, destination, compressedFilename });
   return data.result?.cancelled === true;
@@ -435,4 +435,44 @@ export function triggerDownload(url: string): void {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
+}
+
+/** Fetches the body and saves it; throws the server's error (e.g. "Cancelled") instead of navigating to it. */
+export async function downloadToBlob(url: string, filename: string): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(url);
+  } catch {
+    throw new ApiError("Cannot reach the console");
+  }
+
+  if (response.status === 401) {
+    window.dispatchEvent(new Event("ezremote:unauthorized"));
+    throw new ApiError("Session expired");
+  }
+
+  const contentType = response.headers.get("content-type") ?? "";
+  if (contentType.includes("application/json")) {
+    // Failed or cancelled: the server answers with the error envelope.
+    let message = `Request failed (HTTP ${response.status})`;
+    try {
+      const data = (await response.json()) as { result?: { error?: string } };
+      if (data.result?.error) message = data.result.error;
+    } catch {
+      // Keep the default message.
+    }
+    throw new ApiError(message);
+  }
+
+  if (!response.ok) throw new ApiError(`Request failed (HTTP ${response.status})`);
+
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }

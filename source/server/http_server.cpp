@@ -236,8 +236,6 @@ namespace
     }
 
     // { "result": { "success": true, "error": null, "cancelled": true } }
-    // The job stopped on purpose (user cancel) rather than finished; the UI
-    // shows "Cancelled" instead of a success toast.
     enum MHD_Result SuccessCancelled(struct MHD_Connection *connection)
     {
         return SendJson(connection, MHD_HTTP_OK,
@@ -1632,19 +1630,34 @@ namespace
         if (FS::FileExists(zip_path.c_str()))
             FS::Rm(zip_path.c_str());
 
+        // Tracked through the zip phase; the Guard ends the activity once the
+        // response is queued for streaming.
+        Activities::Guard activity(ACTIVITY_DOWNLOAD, STR_DOWNLOADING, ACTIVITY_WEB, ACTIVITY_LOCAL);
+
         struct archive *zf = archive_write_new();
         if (zf == NULL)
+        {
+            activity.fail("Failed to create zip");
             return Failed(connection, MHD_HTTP_OK, "Failed to create zip");
+        }
 
         archive_write_set_format_zip(zf);
         if (archive_write_open_filename(zf, zip_path.c_str()) < ARCHIVE_OK)
         {
             archive_write_free(zf);
+            activity.fail("Failed to create zip");
             return Failed(connection, MHD_HTTP_OK, "Failed to create zip");
         }
 
-        for (size_t i = 0; i < collector.items.size(); i++)
+        const size_t len = collector.items.size();
+        for (size_t i = 0; i < len; i++)
         {
+            if (Activities::Stopped())
+                break;
+
+            // "Cancelled 3/5" counts.
+            Activities::CountCurrent((uint32_t)i, (uint32_t)len);
+
             const std::string &src = collector.items[i];
             const size_t slash_pos = src.find_last_of('/');
             const int ret = ZipUtil::ZipAddPath(zf, src, slash_pos != std::string::npos ? (int)(slash_pos + 1) : 1);
@@ -1653,9 +1666,19 @@ namespace
                 // Frees the archive and discards the partial file.
                 archive_write_free(zf);
                 FS::Rm(zip_path.c_str());
+                activity.fail("Failed to create zip file");
                 return Failed(connection, MHD_HTTP_OK, "Failed to create zip file");
             }
         }
+
+        // Cancelled: discard the partial archive.
+        if (Activities::Stopped())
+        {
+            archive_write_free(zf);
+            FS::Rm(zip_path.c_str());
+            return Failed(connection, MHD_HTTP_OK, "Cancelled");
+        }
+
         // Finalizes the zip (central directory included).
         archive_write_free(zf);
 
@@ -1664,6 +1687,7 @@ namespace
         if (size < 0 || fd < 0)
         {
             FS::Rm(zip_path.c_str());
+            activity.fail("Failed to create zip file");
             return Failed(connection, MHD_HTTP_OK, "Failed to create zip file");
         }
 
@@ -3573,10 +3597,7 @@ namespace
             return ret;
         }
 
-        // The activity tracker never touches the filesystem, so cancel/clear
-        // must stay reachable while a long local handler (compress, extract,
-        // copy, move) holds the request mutex; otherwise the cancel would only
-        // be processed after the job already finished.
+        // No filesystem access: dispatch outside the request mutex.
         if (strcmp(url, "/__local__/activities/cancel") == 0)
         {
             enum MHD_Result ret = HandleActivitiesCancel(connection, body);

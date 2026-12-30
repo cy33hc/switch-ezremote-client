@@ -59,10 +59,7 @@ namespace ZipUtil
 
         while (1)
         {
-            // Cancelled mid-file: keep the bytes written so far and report
-            // success so callers take their cancel paths. libarchive records
-            // the short size when the archive is finalized, so the partial
-            // zip stays readable (complete entries included).
+            // Cancelled: keep the bytes written; callers take their cancel paths.
             if (Activities::Stopped())
             {
                 free(buf);

@@ -490,7 +490,14 @@ export default function App() {
       api.triggerDownload(api.downloadFileUrl(joinPath(path, localSelected[0].name)));
       return;
     }
-    api.triggerDownload(api.downloadMultipleUrl(localSelected.map((entry) => joinPath(path, entry.name)), "ezremote-client.zip"));
+    // fetch-based: a cancelled/failed zip answers with JSON, which an anchor would navigate to.
+    const name = "ezremote-client.zip";
+    void run("Downloading…", async () => {
+      await api.downloadToBlob(
+        api.downloadMultipleUrl(localSelected.map((entry) => joinPath(path, entry.name)), name),
+        name,
+      );
+    });
   };
 
   const extractSelection = () => {
