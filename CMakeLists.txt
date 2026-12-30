@@ -39,6 +39,16 @@ add_executable(${TARGET}
   source/clients/smbclient.cpp
   source/clients/ftpclient.cpp
   source/clients/webdav.cpp
+  source/filehost/1fichier.cpp
+  source/filehost/alldebrid.cpp
+  source/filehost/directhost.cpp
+  source/filehost/filehost.cpp
+  source/filehost/gdrive.cpp
+  source/filehost/hshop.cpp
+  source/filehost/mediafire.cpp
+  source/filehost/pixeldrain.cpp
+  source/filehost/vimm.cpp
+  source/filehost/realdebrid.cpp
   source/activity.cpp
   source/main.cpp
   source/inifile.c
