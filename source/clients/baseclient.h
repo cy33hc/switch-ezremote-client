@@ -46,10 +46,10 @@ public:
 
 protected:
 
-    CHTTPClient *client;
+    CHTTPClient *client = nullptr;
     std::string base_path;
     std::string host_url;
-    char response[512];
+    char response[512] = {0};
     bool connected = false;
     bool range_supported = false;
 

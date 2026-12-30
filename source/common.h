@@ -43,11 +43,11 @@ struct DirEntry
     char display_size[48];
     char display_date[48];
     std::string path;
-    uint64_t file_size;
-    bool isDir;
-    bool isLink;
-    DateTime modified;
-    bool selectable;
+    uint64_t file_size = 0;
+    bool isDir = false;
+    bool isLink = false;
+    DateTime modified = {};
+    bool selectable = false;
 
     friend bool operator<(DirEntry const &a, DirEntry const &b)
     {

@@ -48,7 +48,7 @@ public:
 
 private:
 	int _Rmdir(const std::string &path);
-	struct smb2_context *smb2;
+	struct smb2_context *smb2 = nullptr;
 	char response[1024];
 	bool connected = false;
 };
