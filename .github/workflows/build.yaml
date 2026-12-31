@@ -98,7 +98,10 @@ jobs:
         # cross-build (vanilla GNU tarball + the Horizon socketpair shim
         # for MHD's inter-thread communication).  Installs into portlibs
         # like the deps above.  Same script the builder image runs.
-        ./third_parties/libmicrohttpd/build.sh
+        # Absolute path on purpose: the step cd'd to /tmp for the dep
+        # builds above and stays there, so a relative ./third_parties/...
+        # would resolve under /tmp and be "not found".
+        "$GITHUB_WORKSPACE/third_parties/libmicrohttpd/build.sh"
 
     - name: Build project
       run: |
